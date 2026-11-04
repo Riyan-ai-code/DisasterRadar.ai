@@ -52,7 +52,7 @@ def predict_flood_risk_rf(params: PredictionInput):
     features = build_feature_row(params)
 
     if model is not None and model["trees"]:
-        sample = np.array([features[name] for name in model["feature_names"]])
+        sample = np.array([features.get(name, 0.0) for name in model["feature_names"]])
         tree_probs = [_predict_tree(tree, sample) for tree in model["trees"]]
         prob_raw = float(np.mean(tree_probs, axis=0)[1])
         prob_percent = round(min(100.0, max(0.0, prob_raw * 100.0)), 1)

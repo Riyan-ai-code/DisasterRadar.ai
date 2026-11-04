@@ -1722,7 +1722,7 @@ export async function evaluateCompoundCycloneFloodRisk(payload) {
       }
     ],
     operationalRecommendation: localFlood.recommendation,
-    integrationArchitectureNote: 'VALIDATED BRIDGE ARCHITECTURE: Cyclone windSpeed and pressureHpa are NOT injected into the 15-feature hydrological flood model. Instead, cyclone radial rainband accumulation (24h/72h mm) and coastal DEM elevation are evaluated by `predict_flood_risk_ensemble()`, and combined with cyclonic wind & coastal outfall backwater impedance in the Compound Risk Super-Stack.'
+    integrationArchitectureNote: 'VALIDATED BRIDGE ARCHITECTURE: Cyclone windSpeed and pressureHpa are NOT injected into the 25-feature hydrological flood model. Instead, cyclone radial rainband accumulation (24h/72h mm) and coastal DEM elevation are evaluated by `predict_flood_risk_ensemble()`, and combined with cyclonic wind & coastal outfall backwater impedance in the Compound Risk Super-Stack.'
   };
 }
 

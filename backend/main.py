@@ -533,21 +533,38 @@ def model_detailed_analytics():
     feature_shap = xgb_m.get("feature_shap_importance") or rf_m.get("feature_importances") or {}
 
     feature_metadata = {
-        "rainfall_24h":           {"label": "24-Hour Acute Rainfall (Open-Meteo)",           "category": "Meteorological",        "unit": "mm",            "desc": "Primary driver of surface inundation volumes and instantaneous channel overload."},
-        "rainfall_72h":           {"label": "72-Hour Accumulated Rainfall (Open-Meteo)",      "category": "Meteorological",        "unit": "mm",            "desc": "Governs antecedent soil moisture saturation and regional groundwater table elevation."},
-        "elevation":              {"label": "Digital Elevation (Copernicus DEM)",             "category": "Topographical",         "unit": "meters",        "desc": "Dominant global predictor: basins below 20m suffer exponential flood risk."},
-        "slope":                  {"label": "Terrain Slope and Incline",                      "category": "Topographical",         "unit": "degrees",       "desc": "Slopes below 1.5 degrees prevent natural drainage flow, trapping stormwater."},
-        "twi":                    {"label": "Topographic Wetness Index (TWI)",                "category": "Topographical",         "unit": "index",         "desc": "Physical index of steady-state hydrologic wetness based on contributing catchment."},
-        "ndwi":                   {"label": "Normalized Difference Water Index (Sentinel-2)", "category": "Satellite / Spectral",  "unit": "index [-1,1]",  "desc": "Values above 0.18 indicate pre-existing open water surfaces and saturated mudflats."},
-        "ndvi":                   {"label": "Normalized Difference Vegetation Index",         "category": "Satellite / Spectral",  "unit": "index [-1,1]",  "desc": "Dense vegetation canopy intercepts runoff; values below 0.2 indicate bare earth."},
-        "drainage_capacity":      {"label": "Storm Sewer Flow Capacity",                      "category": "Anthropogenic / Urban", "unit": "m3/s",          "desc": "Operational throughput of municipal pumping stations and gravity outflow canals."},
-        "urbanization_index":     {"label": "Impervious Surface Fraction",                    "category": "Anthropogenic / Urban", "unit": "fraction [0-1]","desc": "Dense urban concrete eliminates infiltration, multiplying surface runoff by 5x."},
-        "infrastructure_decay":   {"label": "Drainage Siltation and Sluice Decay",           "category": "Anthropogenic / Urban", "unit": "index [0-1]",   "desc": "Degradation factor reducing drainage efficiency due to sediment buildup."},
-        "disaster_unpreparedness":{"label": "Civic Preparedness Deficit",                    "category": "Anthropogenic / Urban", "unit": "score [0-100]", "desc": "Absence of pre-deployed emergency pumps, retention basins, and sandbag lines."},
-        "precip_ratio":           {"label": "Precipitation Ratio (24h / 72h)",               "category": "Derived / Hydrologic",  "unit": "ratio",         "desc": "Ratio near 1.0 indicates sudden cloudburst exceeding stormwater absorption buffers."},
-        "ponding_hazard":         {"label": "Hydrologic Ponding Hazard Index",               "category": "Derived / Hydrologic",  "unit": "score [0-100]", "desc": "Compound metric coupling acute rainfall intensity against terrain micro-depressions."},
-        "water_contrast":         {"label": "Sentinel-2 Water Spectral Contrast",            "category": "Satellite / Spectral",  "unit": "ratio",         "desc": "Contrast ratio separating floodwater puddles from asphalt and urban concrete."},
-        "drainage_stress":        {"label": "Municipal Drainage System Stress",              "category": "Anthropogenic / Urban", "unit": "ratio [0-1]",   "desc": "Ratio of storm runoff volume to municipal culvert and pump outflow capacity."},
+        # 1. Hydrology & Storm (Meteorological / Hydrologic)
+        "rainfall_72h":           {"label": "72-Hour Accumulated Rainfall (Open-Meteo)",      "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Governs antecedent soil moisture saturation and regional groundwater table elevation."},
+        "drainage_stress":        {"label": "Drainage Stress Overload",                      "category": "Hydrology & Storm",     "unit": "ratio",         "desc": "Ratio of instantaneous storm runoff demand against effective municipal drainage flow throughput."},
+        "precip_ratio":           {"label": "Precipitation Ratio (24h / 72h)",               "category": "Hydrology & Storm",     "unit": "ratio",         "desc": "Ratio approaching 1.0 indicates sudden extreme cloudburst exceeding absorption buffers."},
+        "rainfall_24h":           {"label": "24-Hour Acute Rainfall (Open-Meteo)",           "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Primary driver of surface inundation volumes and instantaneous channel overload."},
+        "ponding_hazard":         {"label": "Depression Storage Ponding Hazard",             "category": "Hydrology & Storm",     "unit": "score [0-100]", "desc": "Compound metric coupling acute rainfall intensity against micro-topographic depressions."},
+        "rainfall_1h":            {"label": "1-Hour Flash Rainfall Burst",                   "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Immediate sub-hourly precipitation intensity driving flash urban underpass inundation."},
+        "rainfall_3h":            {"label": "3-Hour Intensive Inundation Rate",              "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Mid-duration sustained storm cell intensity overwhelming local retention basins."},
+        "soil_moisture":          {"label": "Volumetric Soil Saturation",                    "category": "Hydrology & Storm",     "unit": "m3/m3",         "desc": "Pre-storm subsurface moisture fraction; values >0.70 mean zero remaining infiltration capacity."},
+        "water_level":            {"label": "Surface Water Gauge Stage",                     "category": "Hydrology & Storm",     "unit": "meters",        "desc": "Baseline river or canal stage height relative to bankfull discharge capacity."},
+
+        # 2. Urban Infrastructure
+        "drainage_capacity":      {"label": "Storm Sewer Flow Capacity",                      "category": "Urban Infrastructure",  "unit": "m3/s",          "desc": "Operational throughput of municipal pumping stations and gravity outflow canals."},
+        "urbanization_index":     {"label": "Urbanization & Concrete Index",                 "category": "Urban Infrastructure",  "unit": "score [1-10]",  "desc": "Dense urban concrete eliminates infiltration, multiplying surface runoff volume by up to 5x."},
+        "infrastructure_decay":   {"label": "Drainage Siltation & Sluice Decay",             "category": "Urban Infrastructure",  "unit": "index [0-1]",   "desc": "Degradation factor reducing drainage efficiency due to sediment buildup and blocked grates."},
+        "disaster_unpreparedness":{"label": "Civic Preparedness Deficit",                    "category": "Urban Infrastructure",  "unit": "score [0-100]", "desc": "Absence of pre-deployed emergency dewatering pumps, retention basins, and sandbag defense lines."},
+        "impervious_surface_ratio":{"label": "Impervious Surface Fraction",                  "category": "Urban Infrastructure",  "unit": "fraction [0-1]","desc": "Fraction of ground covered by paved asphalt, concrete, and building footprints."},
+        "distance_to_drain":      {"label": "Distance to Stormwater Drain",                  "category": "Urban Infrastructure",  "unit": "meters",        "desc": "Overland flow distance to nearest municipal intake culvert or engineered conduit."},
+        "drainage_density":       {"label": "Drainage Network Density",                      "category": "Urban Infrastructure",  "unit": "km/km2",        "desc": "Total linear length of drainage channels and canals per square kilometer of catchment area."},
+        "land_use_land_cover":    {"label": "Land Use / Land Cover (LULC)",                  "category": "Urban Infrastructure",  "unit": "class [1-5]",   "desc": "Hydrological classification ranging from open water (1), forest (2), to high-density commercial core (5)."},
+
+        # 3. Topography & Terrain
+        "slope":                  {"label": "Terrain Slope and Incline",                      "category": "Topography & Terrain",  "unit": "degrees",       "desc": "Slopes below 1.5 degrees prevent natural gravity drainage, causing storm runoff stagnation."},
+        "elevation":              {"label": "Digital Elevation (Copernicus DEM)",             "category": "Topography & Terrain",  "unit": "meters",        "desc": "Dominant global predictor: low-lying coastal and riverine basins suffer exponential flood risk."},
+        "twi":                    {"label": "Topographic Wetness Index (TWI)",                "category": "Topography & Terrain",  "unit": "index",         "desc": "Physical index of steady-state hydrologic wetness based on contributing upslope catchment area."},
+        "flow_accumulation":      {"label": "Upstream Catchment Flow Accumulation",          "category": "Topography & Terrain",  "unit": "km2",           "desc": "Cumulative upstream drainage area draining through each local topographic cell."},
+        "distance_to_river":      {"label": "Distance to River / Stream Channel",            "category": "Topography & Terrain",  "unit": "meters",        "desc": "Proximity to primary river banks and fluvial overflow inundation zones."},
+
+        # 4. Spectral & Canopy
+        "ndwi":                   {"label": "Normalized Difference Water Index (Sentinel-2)", "category": "Spectral & Canopy",    "unit": "index [-1,1]",  "desc": "Values above 0.18 indicate pre-existing open water surfaces and saturated mudflats."},
+        "water_contrast":         {"label": "Sentinel-2 Water Spectral Contrast",            "category": "Spectral & Canopy",    "unit": "ratio",         "desc": "Spectral contrast ratio separating turbid standing floodwaters from urban surfaces."},
+        "ndvi":                   {"label": "Normalized Difference Vegetation Index",         "category": "Spectral & Canopy",    "unit": "index [-1,1]",  "desc": "Dense vegetation canopy and root systems intercept runoff; values below 0.2 indicate bare earth."}
     }
 
     features_list = []

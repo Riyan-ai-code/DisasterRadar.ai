@@ -513,7 +513,7 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
             <div style={{ background: '#0b1120', border: '1px solid #1e293b', borderRadius: '12px', padding: '20px', borderLeft: '4px solid #f59e0b' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                 <span style={{ fontSize: '1.2rem' }}>🧪</span>
-                <strong style={{ color: '#f59e0b', fontSize: '1rem' }}>Tier 2: 15-Feature Hydrodynamic Pipeline</strong>
+                <strong style={{ color: '#f59e0b', fontSize: '1rem' }}>Tier 2: 25-Feature Hydrodynamic Pipeline</strong>
               </div>
               <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.83rem', color: '#cbd5e1', lineHeight: 1.6 }}>
                 <li><strong style={{ color: '#f8fafc' }}>Multi-Spectral Indices:</strong> Normalized Difference Water Index (<code style={{ color: '#38bdf8' }}>NDWI</code>), Vegetation Index (<code style={{ color: '#38bdf8' }}>NDVI</code>), and Surface Water Contrast.</li>

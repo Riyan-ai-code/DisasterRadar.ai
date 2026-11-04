@@ -1359,13 +1359,13 @@ export default function CycloneMonitorView({
                 border: '1px solid rgba(16, 185, 129, 0.4)',
                 fontWeight: 800
               }}>
-                15-Feature XGBoost+RF Bridge
+                25-Feature XGBoost+RF Bridge
               </span>
             </div>
 
             {isLoadingCompound || !compoundRisk ? (
               <div style={{ padding: '32px 12px', textAlign: 'center', color: '#38bdf8', fontSize: '0.82rem', fontWeight: 700 }}>
-                Evaluating Compound Cyclone Rainband + Coastal DEM in 15-Feature Flood Ensemble...
+                Evaluating Compound Cyclone Rainband + Coastal DEM in 25-Feature Flood Ensemble...
               </div>
             ) : (
               <>
@@ -1487,7 +1487,7 @@ export default function CycloneMonitorView({
                       cursor: 'pointer'
                     }}
                   >
-                    🔬 Open {compoundRisk.targetLocation.split(',')[0]} in 15-Feature Flood ML Studio →
+                    🔬 Open {compoundRisk.targetLocation.split(',')[0]} in 25-Feature Flood ML Studio →
                   </button>
                 )}
               </>

@@ -39,7 +39,9 @@ def predict_flood_risk(params: PredictionInput) -> PredictionResponse:
 
     if model is not None:
         features = build_feature_row(params)
-        sample_df = pd.DataFrame([features])
+        from services.feature_engineering import FEATURE_25_SCHEMA
+        cols = [f for f in FEATURE_25_SCHEMA if f in features]
+        sample_df = pd.DataFrame([features])[cols]
         prob_raw = float(model.predict_proba(sample_df)[0, 1])
         # Direct probability computed strictly by the trained ML model
         prob_percent = round(min(100.0, max(0.0, prob_raw * 100.0)), 1)

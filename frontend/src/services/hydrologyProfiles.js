@@ -18,7 +18,7 @@ export function calculateDynamicProbability(r24, r72, elev, hum = 65, press = 10
   const safeHum = Math.max(20, Math.min(100, Number(hum) || 65));
   const safePress = Math.max(900, Math.min(1050, Number(press) || 1012));
 
-  // 15-Feature calibrated scoring
+  // 25-Feature calibrated scoring
   const score = (safeR72 / 240.0) * 0.38 + 
                 (safeR24 / 120.0) * 0.38 + 
                 ((safeHum - 50.0) / 50.0) * 0.12 + 
