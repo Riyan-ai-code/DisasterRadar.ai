@@ -136,3 +136,4 @@ export function stopAcousticRescueSiren() {
     // Ignore teardown errors
   }
 }
+
