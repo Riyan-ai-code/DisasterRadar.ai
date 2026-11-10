@@ -384,6 +384,46 @@ def predict_timeline(request: TimelineForecastRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/forecast/7-day-climatology")
+def get_7day_climatology_forecast(input_data: PredictionInput, scenario: Optional[str] = None):
+    """
+    2-Year Climatological Baseline & 7-Day Ahead Inundation Trajectory:
+    Uses 730 days of location-specific climatology (mean, P90, P95 deluge thresholds)
+    and predicts flood probability and 4-zone classification for the upcoming 7 days.
+    """
+    try:
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+        return forecast_7day_inundation_trajectory(input_data, simulated_weather_scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/forecast/7-day-climatology")
+def get_7day_climatology_forecast_get(
+    lat: float = 19.2952,
+    lng: float = 72.8544,
+    location: str = "Mira Bhayandar",
+    elevation: float = 15.0,
+    drainage_capacity: float = 5.0,
+    r24: float = 0.0,
+    r72: float = 0.0,
+    scenario: Optional[str] = None
+):
+    """GET variant of 7-day forecast for rapid browser/mobile queries."""
+    try:
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+        inp = PredictionInput(
+            latitude=lat,
+            longitude=lng,
+            location=location,
+            elevation=elevation,
+            drainageCapacity=drainage_capacity,
+            rainfall24h=r24,
+            rainfall72h=r72
+        )
+        return forecast_7day_inundation_trajectory(inp, simulated_weather_scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/models/spatial-validation")
 def get_spatial_validation_benchmark():
     """

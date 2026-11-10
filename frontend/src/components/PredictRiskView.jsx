@@ -21,7 +21,8 @@ export default function PredictRiskView({
   prediction: initialPrediction,
   onBackToDashboard,
   onLocationChange,
-  onOpenPerformance
+  onOpenPerformance,
+  onOpenTimeline
 }) {
   // 1. Live Ground Telemetry for active physical location (preserved strictly from satellites & Copernicus DEM)
   const [liveParams, setLiveParams] = useState(initialParams || {
@@ -1739,6 +1740,34 @@ export default function PredictRiskView({
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* 7-Day Climatology Trajectory & 2-Year Baseline Link */}
+            {onOpenTimeline && (
+              <div style={{ marginTop: '14px' }}>
+                <button
+                  onClick={onOpenTimeline}
+                  style={{
+                    width: '100%',
+                    background: 'linear-gradient(135deg, rgba(2, 132, 199, 0.25) 0%, rgba(3, 105, 161, 0.35) 100%)',
+                    border: '1px solid rgba(56, 189, 248, 0.45)',
+                    borderRadius: '8px',
+                    padding: '10px 14px',
+                    color: '#f8fafc',
+                    fontSize: '0.84rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                    transition: 'all 0.15s ease',
+                    boxShadow: '0 4px 12px rgba(2, 132, 199, 0.2)'
+                  }}
+                >
+                  <span>📅</span> View 7-Day Inundation Trajectory & 2-Yr Climatology Baseline →
+                </button>
               </div>
             )}
           </div>

@@ -502,6 +502,7 @@ export default function App() {
             onBackToDashboard={() => setActiveTab('dashboard')}
             onLocationChange={handleLocationTelemetrySync}
             onOpenPerformance={() => setActiveTab('performance')}
+            onOpenTimeline={() => setActiveTab('timeline')}
           />
         ) : activeTab === 'performance' ? (
           /* FULL-PAGE INTERACTIVE MODEL PERFORMANCE & EVALUATION STUDIO */
