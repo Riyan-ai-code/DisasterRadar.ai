@@ -24,6 +24,7 @@ class Settings:
     # 1. Open-Meteo Weather API
     OPEN_METEO_API_KEY: str = os.getenv("OPEN_METEO_API_KEY", "")
     OPEN_METEO_BASE_URL: str = os.getenv("OPEN_METEO_BASE_URL", "https://api.open-meteo.com/v1/forecast")
+    OPEN_METEO_FORECAST_URL: str = os.getenv("OPEN_METEO_FORECAST_URL", os.getenv("OPEN_METEO_BASE_URL", "https://api.open-meteo.com/v1/forecast"))
     OPEN_METEO_ARCHIVE_URL: str = os.getenv("OPEN_METEO_ARCHIVE_URL", "https://archive-api.open-meteo.com/v1/archive")
 
     # 2. Copernicus Sentinel Hub & DEM
@@ -38,12 +39,14 @@ class Settings:
         "SENTINEL_HUB_PROCESS_URL",
         "https://sh.dataspace.copernicus.eu/api/v1/process"
     )
+    COPERNICUS_EMS_URL: str = os.getenv("COPERNICUS_EMS_URL", "https://emergency.copernicus.eu/")
 
     # 3. Google Earth Engine & Dynamic World
     GEE_PROJECT_ID: str = os.getenv("GEE_PROJECT_ID", "")
     GEE_SERVICE_ACCOUNT_EMAIL: str = os.getenv("GEE_SERVICE_ACCOUNT_EMAIL", "")
     GEE_PRIVATE_KEY_PATH: str = os.getenv("GEE_PRIVATE_KEY_PATH", "")
     GEE_SERVICE_ACCOUNT_JSON: str = os.getenv("GEE_SERVICE_ACCOUNT_JSON", "")
+    GEE_DATASET_CATALOG_URL: str = os.getenv("GEE_DATASET_CATALOG_URL", "https://developers.google.com/earth-engine/datasets/catalog")
 
     # 4. OpenStreetMap / Overpass API
     OSM_OVERPASS_URL: str = os.getenv("OSM_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
@@ -88,6 +91,16 @@ class Settings:
     METRICS_PATH: str = os.getenv("METRICS_PATH", str(ROOT_DIR / "models" / "metrics.json"))
     RF_METRICS_PATH: str = os.getenv("RF_METRICS_PATH", str(ROOT_DIR / "models" / "random_forest_metrics.json"))
     DECISION_THRESHOLD: float = float(os.getenv("DECISION_THRESHOLD", 0.55))
+
+    # 9. NASA Earth Science & Satellite Telemetry (GPM IMERG & NASA POWER)
+    NASA_API_KEY: str = os.getenv("NASA_API_KEY", "DEMO_KEY")
+    NASA_POWER_BASE_URL: str = os.getenv(
+        "NASA_POWER_BASE_URL", 
+        "https://power.larc.nasa.gov/api/temporal/daily/point"
+    )
+    NASA_EARTHDATA_TOKEN: str = os.getenv("NASA_EARTHDATA_TOKEN", "")
+    NASA_GPM_DATASET_URL: str = os.getenv("NASA_GPM_DATASET_URL", "https://gpm.nasa.gov/data/imerg")
+    NASA_GPM_IMERG_BASE_URL: str = os.getenv("NASA_GPM_IMERG_BASE_URL", "https://gpm.nasa.gov/data/imerg")
 
     def get_api_status(self) -> dict:
         """Returns connection readiness status for all external geospatial providers via APIKeyHandlers."""

@@ -527,6 +527,52 @@ def get_location_7day_forecast_endpoint(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+# ------------------------------------------------------------------------------
+# NASA EARTH OBSERVATION & SATELLITE TELEMETRY ENDPOINTS
+# ------------------------------------------------------------------------------
+@app.get("/api/nasa/telemetry")
+@app.get("/nasa/telemetry")
+def get_nasa_telemetry_endpoint(
+    lat: float = 12.9716,
+    lng: float = 77.5946,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    """
+    NASA Earth Observation & Satellite Telemetry Endpoint:
+    Returns satellite-derived precipitation observations (NASA GPM IMERG 0.1°),
+    root-zone soil moisture wetness (GWETROOT), and atmospheric parameters
+    using configured NASA API credentials and endpoints from the environment.
+    """
+    try:
+        from services.nasa_service import fetch_nasa_satellite_telemetry
+        return fetch_nasa_satellite_telemetry(latitude=lat, longitude=lng, start_date=start_date, end_date=end_date)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/nasa/gpm-precipitation")
+def get_nasa_gpm_precipitation_endpoint(
+    lat: float = 12.9716,
+    lng: float = 77.5946
+):
+    """
+    Direct NASA GPM IMERG 0.1° Satellite Precipitation Summary Endpoint.
+    """
+    try:
+        from services.nasa_service import fetch_nasa_satellite_telemetry
+        res = fetch_nasa_satellite_telemetry(latitude=lat, longitude=lng)
+        return {
+            "status": "SUCCESS",
+            "coordinates": {"latitude": lat, "longitude": lng},
+            "precipitation_24h_mm": res["summary"]["latest_precipitation_24h_mm"],
+            "precipitation_72h_mm": res["summary"]["antecedent_precipitation_72h_mm"],
+            "root_zone_saturation_pct": res["summary"]["root_zone_soil_saturation_pct"],
+            "dataset_portal_url": res["data_provenance"]["dataset_portal_url"],
+            "api_endpoint": res["data_provenance"]["api_endpoint"]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/models/spatial-validation")
 def get_spatial_validation_benchmark():
     """
