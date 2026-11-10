@@ -424,6 +424,61 @@ def get_7day_climatology_forecast_get(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/location/accuracy")
+def get_location_accuracy_endpoint(location: str = "bengaluru"):
+    """
+    Returns today's model accuracy & verification metrics trained specifically on the
+    location's micro-catchment dataset (starting with Bangalore/Bengaluru).
+    """
+    try:
+        from services.location_training import get_location_training_and_accuracy
+        return get_location_training_and_accuracy(location_query=location)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/location/7-day-forecast")
+def post_location_7day_forecast_endpoint(
+    input_data: PredictionInput,
+    location: str = "bengaluru",
+    scenario: Optional[str] = None
+):
+    """
+    Next 7-day probabilistic inundation forecast powered by location-wise training.
+    """
+    try:
+        from services.location_training import get_location_7day_prediction
+        loc = input_data.location or location
+        return get_location_7day_prediction(location_query=loc, params=input_data, scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/location/7-day-forecast")
+def get_location_7day_forecast_endpoint(
+    location: str = "bengaluru",
+    lat: float = 12.9716,
+    lng: float = 77.5946,
+    elevation: float = 918.0,
+    r24: float = 0.0,
+    r72: float = 0.8,
+    scenario: Optional[str] = None
+):
+    """
+    GET variant for location-trained 7-day prediction.
+    """
+    try:
+        from services.location_training import get_location_7day_prediction
+        inp = PredictionInput(
+            location=location,
+            latitude=lat,
+            longitude=lng,
+            elevation=elevation,
+            rainfall24h=r24,
+            rainfall72h=r72
+        )
+        return get_location_7day_prediction(location_query=location, params=inp, scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/models/spatial-validation")
 def get_spatial_validation_benchmark():
     """
