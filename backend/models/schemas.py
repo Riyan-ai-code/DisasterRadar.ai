@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 
 class PredictionInput(BaseModel):
     rainfall24h: Optional[float] = Field(0.0, description="Rainfall in the last 24 hours in mm")
@@ -54,6 +54,9 @@ class PredictionResponse(BaseModel):
     flowVelocity: Optional[str] = Field("Stagnant Urban Ponding", description="Hydrological runoff velocity description")
     lifeSafetyDirective: Optional[str] = Field("SAFE: Conditions normal. Keep drains clear.", description="Physical depth-informed emergency action directive")
     missingMeasurements: Optional[List[str]] = Field(default_factory=list, description="List of unobserved/missing telemetry inputs")
+    conformalInterval: Optional[Dict[str, Any]] = Field(None, description="Calibrated conformal prediction error bounds [lower, upper] at 95% confidence")
+    counterfactualInterventions: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Actionable minimal interventions to reduce flood risk to safe thresholds")
+
 
 class StationData(BaseModel):
     name: str

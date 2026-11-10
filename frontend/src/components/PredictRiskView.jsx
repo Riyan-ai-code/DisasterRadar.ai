@@ -1631,7 +1631,7 @@ export default function PredictRiskView({
             </div>
 
             {/* Big Probability Number & Meter */}
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '4px' }}>
               <span style={{ fontSize: '3.2rem', fontWeight: 900, color: isBreached ? '#ef4444' : '#10b981', lineHeight: 1 }}>
                 {prob}%
               </span>
@@ -1639,6 +1639,20 @@ export default function PredictRiskView({
                 {activeMode === 'scenario' ? 'Simulated Inundation Probability' : 'Inundation Probability'}
               </span>
             </div>
+
+            {/* Calibrated Conformal Prediction Interval */}
+            {(displayPrediction?.conformalInterval || livePrediction?.conformalInterval) && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', background: 'rgba(56, 189, 248, 0.10)', border: '1px solid rgba(56, 189, 248, 0.30)', borderRadius: '6px', marginBottom: '12px', fontSize: '0.74rem', flexWrap: 'wrap' }}>
+                <span style={{ color: '#38bdf8', fontWeight: 700 }}>🎯 95% Conformal Confidence:</span>
+                <span style={{ color: '#f8fafc', fontWeight: 800 }}>
+                  [{(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).lower}% — {(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).upper}%]
+                </span>
+                <span style={{ color: '#94a3b8', fontSize: '0.68rem' }}>
+                  (±{(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).margin}% • {(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).uncertaintyTier} Uncertainty)
+                </span>
+              </div>
+            )}
+
 
             {/* Threshold Bar with Solid Single Color */}
             <div style={{ width: '100%', height: '10px', background: '#1e293b', borderRadius: '5px', overflow: 'hidden', position: 'relative', marginBottom: '14px' }}>
@@ -1695,6 +1709,38 @@ export default function PredictRiskView({
               </strong>
               {displayPrediction?.lifeSafetyDirective || (isBreached ? 'Execute vertical evacuation to second floor. Disconnect power. Dial 112 for disaster emergency response.' : 'Conditions normal. Routine drainage monitoring.')}
             </div>
+
+            {/* Actionable Interventions (AI What-If Solver) */}
+            {Array.isArray(displayPrediction?.counterfactualInterventions) && displayPrediction.counterfactualInterventions.length > 0 && (
+              <div style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '8px', padding: '12px', marginTop: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#34d399', letterSpacing: '0.04em' }}>
+                    ⚡ ACTIONABLE INTERVENTIONS (AI WHAT-IF SOLVER)
+                  </span>
+                  <span style={{ fontSize: '0.66rem', color: '#94a3b8' }}>Target: Safe Green Haven</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {displayPrediction.counterfactualInterventions.map((ci, idx) => (
+                    <div key={idx} style={{ background: '#0b1120', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '6px', padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                      <div style={{ maxWidth: '70%' }}>
+                        <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#f8fafc' }}>{ci.action}</div>
+                        <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                          Adjustment: <strong style={{ color: '#38bdf8' }}>{ci.recommendedValue}</strong> (Current: {ci.currentValue})
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#10b981', background: 'rgba(16, 185, 129, 0.15)', padding: '2px 6px', borderRadius: '4px' }}>
+                          -{ci.estimatedRiskReduction}% Risk
+                        </span>
+                        <div style={{ fontSize: '0.66rem', color: '#34d399', marginTop: '2px', fontWeight: 600 }}>
+                          → {ci.projectedRisk}% ({ci.targetZone})
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Active Live Location Reference Card (Shown when testing a simulation scenario) */}

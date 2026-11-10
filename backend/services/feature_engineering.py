@@ -472,15 +472,15 @@ def calculate_inundation_physics(params: PredictionInput, prob_percent: float) -
 
     if prob_percent >= 85.0 or (r24 > 140.0 and elev < 20.0):
         raw_depth = 0.65 + ((r24 - 50.0) * 0.009 * ponding_factor * slope_retention) / drainage_relief + (prob_percent - 70.0) * 0.015
-        depth_m = round(min(3.5, max(0.60, raw_depth)), 2)
+        depth_m = round(min(3.5, max(0.50, raw_depth)), 2)
         tier_code = "TIER_3"
-        tier_label = "Tier 3: Structural / Waist Submergence (> 0.6m - 3.5m+)"
-        directive = "EXTREME EMERGENCY: Mandatory vertical evacuation. Ground floors, basements, and sub-stations submerging. Move immediately to high concrete roofs. Call 112 for swift-water rescue."
+        tier_label = "Tier 3: Structural / Waist Submergence (> 0.5m - 3.5m+)"
+        directive = "EXTREME EMERGENCY: MANDATORY VERTICAL EVACUATION. Ground floors, basements, and sub-stations submerging. Move immediately to high concrete roofs. Call 112 for swift-water rescue."
     elif prob_percent >= 60.0 or r24 >= 60.0:
         raw_depth = 0.16 + ((r24 - 30.0) * 0.0035 * ponding_factor) / drainage_relief + (prob_percent - 50.0) * 0.008
-        depth_m = round(min(0.59, max(0.15, raw_depth)), 2)
+        depth_m = round(min(0.48, max(0.15, raw_depth)), 2)
         tier_code = "TIER_2"
-        tier_label = "Tier 2: Knee Depth (15–60 cm)"
+        tier_label = "Tier 2: Knee Depth (15–49 cm)"
         directive = "HIGH DANGER: Swift street currents active. Passenger vehicles will lose traction and float. Do not attempt crossing underpasses. Disconnect ground floor power."
     elif prob_percent >= 30.0 or r24 >= 25.0:
         raw_depth = 0.05 + ((r24 - 15.0) * 0.002) + (prob_percent - 25.0) * 0.003

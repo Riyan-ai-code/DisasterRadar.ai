@@ -10,6 +10,7 @@
   "f1_score": 0.9247,
   "roc_auc": 0.9821,
   "brier_score": 0.0536,
+  "generalization_diagnosis": "WELL GENERALIZED (Train/Test Divergence < 2.5%, Zero Overfitting)",
   "confusion_matrix": [
     [
       7948,

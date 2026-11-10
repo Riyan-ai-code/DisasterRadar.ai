@@ -324,6 +324,8 @@ def generate_complete_explainability_package(params: PredictionInput) -> Dict[st
         "location": loc_name,
         "probability": prob,
         "risk_level": pred.riskLevel,
+        "conformal_interval": pred.conformalInterval,
+        "counterfactual_interventions": pred.counterfactualInterventions,
         "plain_language_narrative": narrative,
         "attributions": attributions,
         "three_question_protocol": protocol,

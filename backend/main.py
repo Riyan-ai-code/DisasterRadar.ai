@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime
@@ -117,16 +118,18 @@ from services.circuit_breaker import get_all_circuit_breaker_statuses
 from services.explainability import generate_complete_explainability_package
 from config import settings
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize persistent SQLite database on startup
+    init_database()
+    yield
+
 app = FastAPI(
     title="FloodRisk AI - Backend API",
     description="AI-Based Flood Risk Prediction System REST API for realtime telemetry, risk forecasting, and model metrics",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
-
-# Initialize persistent SQLite database on startup
-@app.on_event("startup")
-def on_startup():
-    init_database()
 
 # Enable CORS for frontend/mobile clients.
 # allow_origins=["*"] with allow_credentials=True is an invalid combination (the API

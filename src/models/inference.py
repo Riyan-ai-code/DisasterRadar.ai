@@ -65,23 +65,33 @@ class FloodInferencePipeline:
         water_contrast = round(ndwi - ndvi, 3)
         drainage_stress = round(r24 / (drainage * 10.0), 3)
         
-        # 3. Assemble Feature DataFrame in Exact Training Order
+        # 3. Assemble Feature DataFrame in Exact Training Order (Unified 25 Hydrological Features)
         row_dict = {
-            'rainfall_24h': round(r24, 2),
             'rainfall_72h': round(r72, 2),
-            'elevation': round(elev, 1),
-            'slope': round(slope, 2),
-            'twi': round(twi, 2),
-            'ndwi': round(ndwi, 3),
-            'ndvi': round(ndvi, 3),
+            'drainage_stress': drainage_stress,
+            'precip_ratio': precip_ratio,
+            'rainfall_24h': round(r24, 2),
+            'ponding_hazard': ponding_hazard,
+            'rainfall_1h': round(float(raw_input.get("rainfall_1h", r24 * 0.15)), 2),
+            'rainfall_3h': round(float(raw_input.get("rainfall_3h", r24 * 0.35)), 2),
+            'soil_moisture': round(float(raw_input.get("soil_moisture", min(1.0, r72 / 120.0))), 3),
+            'water_level': round(float(raw_input.get("water_level", min(10.0, r24 / 20.0))), 2),
             'drainage_capacity': round(drainage, 1),
             'urbanization_index': urban,
             'infrastructure_decay': infra,
             'disaster_unpreparedness': unprepared,
-            'precip_ratio': precip_ratio,
-            'ponding_hazard': ponding_hazard,
+            'impervious_surface_ratio': round(float(raw_input.get("impervious_surface_ratio", urban / 10.0)), 2),
+            'distance_to_drain': round(float(raw_input.get("distance_to_drain", 120.0)), 1),
+            'drainage_density': round(float(raw_input.get("drainage_density", drainage / 2.0)), 2),
+            'land_use_land_cover': round(float(raw_input.get("land_use_land_cover", 2.0)), 1),
+            'slope': round(slope, 2),
+            'elevation': round(elev, 1),
+            'twi': round(twi, 2),
+            'flow_accumulation': round(float(raw_input.get("flow_accumulation", ponding_hazard * 0.5)), 2),
+            'distance_to_river': round(float(raw_input.get("distance_to_river", 450.0)), 1),
+            'ndwi': round(ndwi, 3),
             'water_contrast': water_contrast,
-            'drainage_stress': drainage_stress
+            'ndvi': round(ndvi, 3)
         }
         
         # Ensure column order matches feature_names

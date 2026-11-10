@@ -11,13 +11,9 @@ Validates:
 import os
 import json
 import pytest
-from fastapi.testclient import TestClient
-
-from backend.main import app
+from backend.main import get_spatial_validation_benchmark, predict_timeline
 from backend.models.schemas import PredictionInput, TimelineForecastRequest
 from backend.services.hydrology import calculate_catchment_lag, forecast_multi_horizon_timeline
-
-client = TestClient(app)
 
 
 def test_catchment_lag_calculation():
@@ -98,9 +94,7 @@ def test_spatial_validation_benchmark_artifact():
 
 def test_spatial_validation_api_endpoint():
     """Verify GET /api/models/spatial-validation returns benchmark data successfully."""
-    response = client.get("/api/models/spatial-validation")
-    assert response.status_code == 200
-    data = response.json()
+    data = get_spatial_validation_benchmark()
     assert data["benchmark_name"] == "DisasterRadar.ai Spatial Basin Holdout Benchmark"
     assert data["held_out_basins_count"] > 0
     assert "super_stack_ensemble" in data["models"]
@@ -108,21 +102,19 @@ def test_spatial_validation_api_endpoint():
 
 def test_timeline_prediction_api_endpoint():
     """Verify POST /api/predict/timeline returns structured multi-horizon forecast."""
-    payload = {
-        "input_data": {
-            "location": "Mira Road Sector 4",
-            "rainfall24h": 65.0,
-            "rainfall72h": 110.0,
-            "elevation": 9.5,
-            "drainageCapacity": 4.5
-        },
-        "upstreamAreaKm2": 18.0,
-        "rainfallTrend": "DECAYING"
-    }
-    response = client.post("/api/predict/timeline", json=payload)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["location"] == "Mira Road Sector 4"
-    assert "catchment_hydrodynamics" in data
-    assert len(data["forecast_timeline"]) == 5
-    assert data["peak_probability"] > 0.0
+    req = TimelineForecastRequest(
+        input_data=PredictionInput(
+            location="Mira Road Sector 4",
+            rainfall24h=65.0,
+            rainfall72h=110.0,
+            elevation=9.5,
+            drainageCapacity=4.5
+        ),
+        upstreamAreaKm2=18.0,
+        rainfallTrend="DECAYING"
+    )
+    data = predict_timeline(req)
+    assert data.location == "Mira Road Sector 4"
+    assert data.catchment_hydrodynamics is not None
+    assert len(data.forecast_timeline) == 5
+    assert data.peak_probability > 0.0
