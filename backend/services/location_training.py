@@ -176,11 +176,17 @@ def get_location_7day_prediction(
         enriched_days.append(d)
 
     return {
+        "location_id": trajectory.get("location_id", "LOC_BENGALURU"),
         "location": training_data["location"],
         "region_type": training_data["region_type"],
+        "model_version": trajectory.get("model_version", "FloodRisk-SuperStack-v2.4"),
+        "data_provenance": trajectory.get("data_provenance", {}),
+        "rolling_origin_backtesting": trajectory.get("rolling_origin_backtesting", []),
         "today_accuracy_summary": training_data["today_accuracy_metrics"],
         "climatology_baseline_2year": trajectory["climatology_baseline_2year"],
         "seven_day_forecast": enriched_days,
+        "daily_forecasts": enriched_days,
         "summary": trajectory["summary"],
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     }
+

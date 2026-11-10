@@ -384,6 +384,54 @@ def predict_timeline(request: TimelineForecastRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+class Forecast7DayRequest(BaseModel):
+    location_id: Optional[str] = "LOC_001"
+    latitude: Optional[float] = 12.9716
+    longitude: Optional[float] = 77.5946
+    forecast_days: Optional[int] = 7
+    location: Optional[str] = "Bengaluru, Karnataka"
+    elevation: Optional[float] = 918.0
+    rainfall24h: Optional[float] = 0.0
+    rainfall72h: Optional[float] = 0.8
+    drainageCapacity: Optional[float] = 45.0
+    scenario: Optional[str] = None
+
+@app.post("/api/forecast/7-day")
+@app.post("/forecast/7-day")
+def post_seven_day_forecast(req: Forecast7DayRequest):
+    """
+    7-Day Flood Forecasting Endpoint (Conforming to Specification Section 7):
+    Accepts location_id, coordinates, and returns 7 daily forecasts with
+    calibrated flood probabilities, severity, 25-parameter decomposition,
+    data provenance, and horizon rolling-origin backtesting metrics.
+    """
+    try:
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+        inp = PredictionInput(
+            location=req.location or f"Sector-{req.location_id}",
+            latitude=req.latitude,
+            longitude=req.longitude,
+            elevation=req.elevation or 15.0,
+            drainageCapacity=req.drainageCapacity or 45.0,
+            rainfall24h=req.rainfall24h or 0.0,
+            rainfall72h=req.rainfall72h or 0.0
+        )
+        res = forecast_7day_inundation_trajectory(inp, simulated_weather_scenario=req.scenario)
+        res["location_id"] = req.location_id
+        res["forecast_horizon"] = req.forecast_days or 7
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/forecast/history")
+def get_stored_forecast_history(location_id: Optional[str] = None, limit: int = 21):
+    """Retrieves persisted 7-day forecast records from SQLite ledger for verification."""
+    try:
+        from services.database import get_forecast_history_records
+        return get_forecast_history_records(location_id=location_id, limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/api/forecast/7-day-climatology")
 def get_7day_climatology_forecast(input_data: PredictionInput, scenario: Optional[str] = None):
     """

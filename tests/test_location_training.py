@@ -102,3 +102,4 @@ def test_location_training_api_endpoints():
     post_res = post_location_7day_forecast_endpoint(input_data=inp, location="bengaluru", scenario="monsoon_surge")
     assert len(post_res["seven_day_forecast"]) == 7
     assert post_res["summary"]["peak_probability"] >= 0.0
+

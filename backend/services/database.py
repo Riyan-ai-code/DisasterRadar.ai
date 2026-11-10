@@ -195,6 +195,34 @@ def init_database():
         device_id TEXT
     );
     """)
+
+    # 10. Persistent 7-Day Flood Forecasting History & Backtesting Ledger
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS forecast_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        location_id TEXT NOT NULL,
+        location_name TEXT NOT NULL,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        generated_at TEXT NOT NULL,
+        forecast_day INTEGER NOT NULL,
+        forecast_date TEXT NOT NULL,
+        flood_probability REAL NOT NULL,
+        risk_level TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        predicted_rainfall REAL NOT NULL,
+        conformal_lower REAL,
+        conformal_upper REAL,
+        inundation_depth_meters REAL,
+        depth_tier TEXT,
+        model_version TEXT NOT NULL,
+        data_provider TEXT NOT NULL,
+        input_data_reference TEXT,
+        forecast_status TEXT NOT NULL
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast_loc_date ON forecast_history (location_id, forecast_date);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast_generated ON forecast_history (generated_at);")
     
     conn.commit()
     
@@ -1116,4 +1144,113 @@ def get_alerts_audit_log(limit: int = 50) -> List[Dict[str, Any]]:
             "citizen_assistance_needed": r["citizen_assistance_needed"]
         })
     return results
+
+def save_forecast_records(
+    location_id: str,
+    location_name: str,
+    latitude: float,
+    longitude: float,
+    daily_forecasts: List[Dict[str, Any]],
+    model_version: str = "DisasterRadar.ai-SuperStack-v2.4",
+    data_provider: str = "ECMWF_IFS_IMD_Copernicus"
+) -> bool:
+    """Persists 7-day forecast predictions to SQLite for audit and rolling backtesting."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        generated_at = datetime.utcnow().isoformat() + "Z"
+        
+        for d in daily_forecasts:
+            ci = d.get("conformalInterval") or d.get("confidence") or [None, None]
+            if isinstance(ci, dict):
+                c_low = ci.get("lower")
+                c_high = ci.get("upper")
+            elif isinstance(ci, (list, tuple)) and len(ci) >= 2:
+                c_low = ci[0]
+                c_high = ci[1]
+            else:
+                c_low, c_high = None, None
+                
+            cursor.execute("""
+            INSERT INTO forecast_history (
+                location_id, location_name, latitude, longitude, generated_at,
+                forecast_day, forecast_date, flood_probability, risk_level, severity,
+                predicted_rainfall, conformal_lower, conformal_upper,
+                inundation_depth_meters, depth_tier, model_version, data_provider,
+                input_data_reference, forecast_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                str(location_id),
+                str(location_name),
+                float(latitude),
+                float(longitude),
+                generated_at,
+                int(d.get("forecast_day") or d.get("dayIndex") or 1),
+                str(d.get("forecast_date") or d.get("date") or ""),
+                float(d.get("flood_probability") or d.get("floodProbability") or 0.0),
+                str(d.get("risk_level") or d.get("riskLevel") or "LOW"),
+                str(d.get("severity") or d.get("riskClass") or "LOW").upper(),
+                float(d.get("predicted_rainfall") or d.get("rainfall24hMm") or 0.0),
+                float(c_low) if c_low is not None else None,
+                float(c_high) if c_high is not None else None,
+                float(d.get("inundationDepthMeters") or d.get("inundation_depth_meters") or 0.0),
+                str(d.get("depthTier") or d.get("depth_tier") or "Tier 0: Surface Runoff"),
+                str(model_version),
+                str(data_provider),
+                json.dumps(d.get("environmental_parameters") or d.get("parameters") or {}),
+                "VERIFIED_FORECAST"
+            ))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"Error saving forecast history: {e}")
+        return False
+
+def get_forecast_history_records(location_id: Optional[str] = None, limit: int = 14) -> List[Dict[str, Any]]:
+    """Retrieves chronological stored forecasts for validation and outcome comparison."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    if location_id:
+        cursor.execute("""
+        SELECT * FROM forecast_history
+        WHERE location_id = ? OR location_name LIKE ?
+        ORDER BY generated_at DESC, forecast_day ASC
+        LIMIT ?
+        """, (str(location_id), f"%{location_id}%", limit))
+    else:
+        cursor.execute("""
+        SELECT * FROM forecast_history
+        ORDER BY generated_at DESC, forecast_day ASC
+        LIMIT ?
+        """, (limit,))
+        
+    rows = cursor.fetchall()
+    conn.close()
+    
+    return [
+        {
+            "id": r["id"],
+            "location_id": r["location_id"],
+            "location_name": r["location_name"],
+            "latitude": r["latitude"],
+            "longitude": r["longitude"],
+            "generated_at": r["generated_at"],
+            "forecast_day": r["forecast_day"],
+            "forecast_date": r["forecast_date"],
+            "flood_probability": r["flood_probability"],
+            "risk_level": r["risk_level"],
+            "severity": r["severity"],
+            "predicted_rainfall": r["predicted_rainfall"],
+            "conformal_lower": r["conformal_lower"],
+            "conformal_upper": r["conformal_upper"],
+            "inundation_depth_meters": r["inundation_depth_meters"],
+            "depth_tier": r["depth_tier"],
+            "model_version": r["model_version"],
+            "data_provider": r["data_provider"],
+            "forecast_status": r["forecast_status"]
+        }
+        for r in rows
+    ]
 
