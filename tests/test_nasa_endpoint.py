@@ -47,3 +47,4 @@ def test_nasa_environment_variables_configured():
     assert hasattr(settings, "COPERNICUS_EMS_URL")
     assert hasattr(settings, "NASA_API_KEY")
     assert hasattr(settings, "NASA_POWER_BASE_URL")
+

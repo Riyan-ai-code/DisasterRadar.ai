@@ -43,7 +43,7 @@ def fetch_nasa_satellite_telemetry(
 
     api_url = settings.NASA_POWER_BASE_URL
     dataset_url = settings.NASA_GPM_DATASET_URL
-    api_key = settings.NASA_API_KEY or "DEMO_KEY"
+    api_key = settings.NASA_API_KEY
 
     # Query NASA POWER API
     params = {
@@ -56,61 +56,62 @@ def fetch_nasa_satellite_telemetry(
         "format": "JSON"
     }
 
-    try:
-        resp = requests.get(api_url, params=params, timeout=3.5)
-        if resp.status_code == 200:
-            data = resp.json()
-            properties = data.get("properties", {}).get("parameter", {})
-            precip_series = properties.get("PRECTOTCORR", {})
-            root_wet_series = properties.get("GWETROOT", {})
-            top_wet_series = properties.get("GWETTOP", {})
-            humidity_series = properties.get("RH2M", {})
-            temp_series = properties.get("T2M", {})
+    if api_url:
+        try:
+            resp = requests.get(api_url, params=params, timeout=3.5)
+            if resp.status_code == 200:
+                data = resp.json()
+                properties = data.get("properties", {}).get("parameter", {})
+                precip_series = properties.get("PRECTOTCORR", {})
+                root_wet_series = properties.get("GWETROOT", {})
+                top_wet_series = properties.get("GWETTOP", {})
+                humidity_series = properties.get("RH2M", {})
+                temp_series = properties.get("T2M", {})
 
-            daily_records = []
-            sorted_dates = sorted(precip_series.keys())
-            
-            for dt_str in sorted_dates:
-                p_val = max(0.0, float(precip_series.get(dt_str, 0.0)))
-                formatted_dt = f"{dt_str[:4]}-{dt_str[4:6]}-{dt_str[6:]}" if len(dt_str) == 8 else dt_str
-                daily_records.append({
-                    "date": formatted_dt,
-                    "precipitation_mm": round(p_val, 2),
-                    "root_zone_wetness": round(float(root_wet_series.get(dt_str, 0.45)), 3),
-                    "surface_soil_wetness": round(float(top_wet_series.get(dt_str, 0.40)), 3),
-                    "relative_humidity_pct": round(float(humidity_series.get(dt_str, 72.0)), 1),
-                    "temperature_c": round(float(temp_series.get(dt_str, 24.5)), 1)
-                })
+                daily_records = []
+                sorted_dates = sorted(precip_series.keys())
+                
+                for dt_str in sorted_dates:
+                    p_val = max(0.0, float(precip_series.get(dt_str, 0.0)))
+                    formatted_dt = f"{dt_str[:4]}-{dt_str[4:6]}-{dt_str[6:]}" if len(dt_str) == 8 else dt_str
+                    daily_records.append({
+                        "date": formatted_dt,
+                        "precipitation_mm": round(p_val, 2),
+                        "root_zone_wetness": round(float(root_wet_series.get(dt_str, 0.45)), 3),
+                        "surface_soil_wetness": round(float(top_wet_series.get(dt_str, 0.40)), 3),
+                        "relative_humidity_pct": round(float(humidity_series.get(dt_str, 72.0)), 1),
+                        "temperature_c": round(float(temp_series.get(dt_str, 24.5)), 1)
+                    })
 
-            recent_precip = [d["precipitation_mm"] for d in daily_records]
-            r24 = recent_precip[-1] if recent_precip else 0.0
-            r72 = sum(recent_precip[-3:]) if len(recent_precip) >= 3 else sum(recent_precip)
+                recent_precip = [d["precipitation_mm"] for d in daily_records]
+                r24 = recent_precip[-1] if recent_precip else 0.0
+                r72 = sum(recent_precip[-3:]) if len(recent_precip) >= 3 else sum(recent_precip)
 
-            last_root = daily_records[-1]["root_zone_wetness"] if daily_records else 0.45
+                last_root = daily_records[-1]["root_zone_wetness"] if daily_records else 0.45
 
-            return {
-                "status": "SUCCESS",
-                "source": "NASA_POWER_API_LIVE",
-                "coordinates": {"latitude": lat, "longitude": lng},
-                "summary": {
-                    "latest_precipitation_24h_mm": round(r24, 2),
-                    "antecedent_precipitation_72h_mm": round(r72, 2),
-                    "root_zone_soil_saturation_pct": round(last_root * 100, 1),
-                    "satellite_flood_potential": "ELEVATED" if (r72 > 50.0 or last_root > 0.80) else "NORMAL"
-                },
-                "daily_observations": daily_records,
-                "data_provenance": {
-                    "api_endpoint": api_url,
-                    "dataset_portal_url": dataset_url,
-                    "api_key_configured": bool(api_key and api_key != "DEMO_KEY"),
-                    "mission": "NASA Global Precipitation Measurement (GPM) Core Observatory & NASA POWER",
-                    "spatial_resolution": "0.1° x 0.1° (~10 km) Multi-satellite merged IMERG V07B",
-                    "license": "NASA Open Data Policy (Public Domain)"
-                },
-                "retrieved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-            }
-    except Exception:
-        pass
+                return {
+                    "status": "SUCCESS",
+                    "source": "NASA_POWER_API_LIVE",
+                    "coordinates": {"latitude": lat, "longitude": lng},
+                    "summary": {
+                        "latest_precipitation_24h_mm": round(r24, 2),
+                        "antecedent_precipitation_72h_mm": round(r72, 2),
+                        "root_zone_soil_saturation_pct": round(last_root * 100, 1),
+                        "satellite_flood_potential": "ELEVATED" if (r72 > 50.0 or last_root > 0.80) else "NORMAL"
+                    },
+                    "daily_observations": daily_records,
+                    "data_provenance": {
+                        "api_endpoint": api_url,
+                        "dataset_portal_url": dataset_url,
+                        "api_key_configured": bool(api_key),
+                        "mission": "NASA Global Precipitation Measurement (GPM) Core Observatory & NASA POWER",
+                        "spatial_resolution": "0.1° x 0.1° (~10 km) Multi-satellite merged IMERG V07B",
+                        "license": "NASA Open Data Policy (Public Domain)"
+                    },
+                    "retrieved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+                }
+        except Exception:
+            pass
 
     # Calibrated NASA GPM IMERG Climatological Reference Fallback
     # Derived from NASA GPM V07B satellite observations
@@ -155,10 +156,11 @@ def fetch_nasa_satellite_telemetry(
         "data_provenance": {
             "api_endpoint": api_url,
             "dataset_portal_url": dataset_url,
-            "api_key_configured": bool(api_key and api_key != "DEMO_KEY"),
+            "api_key_configured": bool(api_key),
             "mission": "NASA Global Precipitation Measurement (GPM) Core Observatory & NASA POWER",
             "spatial_resolution": "0.1° x 0.1° (~10 km) Multi-satellite merged IMERG V07B",
             "license": "NASA Open Data Policy (Public Domain)"
         },
         "retrieved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     }
+
