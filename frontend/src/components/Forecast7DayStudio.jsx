@@ -60,38 +60,41 @@ export default function Forecast7DayStudio({
   const maxRain = Math.max(75, ...days.map(d => Math.max(d.rainfall24hMm ?? d.predicted_rainfall ?? 0, (d.rainfall72hMm ?? 0) * 0.4)));
   const getYRain = (r) => paddingY + usableH - (Math.min(maxRain, Math.max(0, r)) / maxRain) * usableH;
 
-  // Selected Day 25 Parameters extraction
+  // Selected Day 25 Parameters extraction (Fully Dynamic Hydrological States)
+  const selDepth = selectedDay.inundationDepthMeters ?? selectedDay.inundation_depth_meters ?? 0.0;
+  const selR72 = selectedDay.rainfall72hMm ?? 28.0;
+
   const p25 = selectedDay.twenty_five_parameters || {
     static_parameters: {
-      elevation: 918.0,
-      slope: 3.2,
-      twi: 11.4,
-      flow_accumulation: 5.2,
-      distance_to_river: 1240.0,
-      distance_to_drain: 120.0,
-      drainage_density: 2.4,
+      elevation: Math.round((918.0 + selDepth) * 100) / 100, // Effective water-surface head
+      slope: Math.round(Math.max(0.1, 3.2 * (1.0 - Math.min(0.65, selDepth * 1.2))) * 100) / 100,
+      twi: Math.round((11.4 * (1.0 + Math.min(0.9, selR72 / 120.0))) * 10) / 10,
+      flow_accumulation: Math.round((5.2 + (selR24 * 0.015)) * 100) / 100,
+      distance_to_river: Math.round(Math.max(5.0, 1240.0 - (selR72 * 4.5) - (selDepth * 150.0)) * 10) / 10,
+      distance_to_drain: Math.round(Math.max(0.0, 120.0 - (selR24 * 1.2) - (selDepth * 80.0)) * 10) / 10,
+      drainage_density: Math.round((2.4 * (1.0 + Math.min(1.2, selR72 / 80.0))) * 10) / 10,
       urbanization_index: 0.65,
-      impervious_surface_ratio: 0.58,
-      land_use_land_cover: 2,
-      infrastructure_decay: 0.35,
-      disaster_unpreparedness: 0.30
+      impervious_surface_ratio: Math.round(Math.min(0.98, 0.58 + (selR72 / 300.0) * 0.35) * 100) / 100,
+      land_use_land_cover: selDepth >= 0.15 ? 1 : 2, // Submerged (1) vs Urban (2)
+      infrastructure_decay: Math.round(Math.min(0.95, 0.35 + (selDepth * 0.45)) * 100) / 100,
+      disaster_unpreparedness: Math.round(Math.min(0.95, 0.30 + (selR72 / 200.0) * 0.4) * 100) / 100
     },
     dynamic_forecasted_parameters: {
       rainfall_1h: Math.round((selectedDay.rainfall24hMm ?? selectedDay.predicted_rainfall ?? 12) * 0.38 * 10) / 10,
       rainfall_3h: Math.round((selectedDay.rainfall24hMm ?? selectedDay.predicted_rainfall ?? 12) * 0.65 * 10) / 10,
       rainfall_24h: selectedDay.rainfall24hMm ?? selectedDay.predicted_rainfall ?? 12.0,
-      rainfall_72h: selectedDay.rainfall72hMm ?? 28.0,
-      precip_ratio: Math.round(((selectedDay.rainfall24hMm ?? 12) / Math.max(1, selectedDay.rainfall72hMm ?? 28)) * 1000) / 1000,
+      rainfall_72h: selR72,
+      precip_ratio: Math.round(((selectedDay.rainfall24hMm ?? 12) / Math.max(1, selR72)) * 1000) / 1000,
       drainage_capacity: 45.0,
       drainage_stress: Math.round(((selectedDay.rainfall24hMm ?? 12) / 60.0) * 100) / 100,
       ponding_hazard: Math.round(Math.min(1.0, (selectedDay.rainfall24hMm ?? 12) / 75.0) * 100) / 100,
-      water_level: Math.round(Math.max(0.5, 1.2 + (selectedDay.rainfall72hMm ?? 28) * 0.025) * 100) / 100,
-      soil_moisture: Math.round(Math.min(0.95, 0.40 + (selectedDay.rainfall72hMm ?? 28) * 0.003) * 100) / 100
+      water_level: Math.round(Math.max(0.5, 1.2 + (selR72 * 0.025)) * 100) / 100,
+      soil_moisture: Math.round(Math.min(0.95, 0.40 + (selR72 * 0.003)) * 100) / 100
     },
     historical_dynamic_parameters: {
-      ndwi: 0.12,
-      ndvi: 0.42,
-      water_contrast: 0.18
+      ndwi: Math.round(Math.min(0.85, Math.max(-0.2, 0.12 + (selDepth * 0.4) + (selR24 * 0.003))) * 1000) / 1000,
+      ndvi: Math.round(Math.max(0.15, Math.min(0.75, 0.42 + (selR72 * 0.0015) - (selDepth * 0.2))) * 1000) / 1000,
+      water_contrast: Math.round(Math.max(0.1, Math.min(1.0, 0.18 + (selDepth * 0.6) + (selR24 * 0.004))) * 100) / 100
     }
   };
 
@@ -740,7 +743,7 @@ export default function Forecast7DayStudio({
               </h4>
             </div>
             <div style={{ fontSize: '0.74rem', color: '#94a3b8', marginTop: '2px' }}>
-              Decomposed into 12 Static, 10 Dynamic Forecastable, and 3 Historical Dynamic features feeding the Super-Stack Ensemble
+              Decomposed into 12 Dynamic Topographic States, 10 Dynamic NWP Forecasts, and 3 Spectral Features feeding the Super-Stack Ensemble
             </div>
           </div>
 
@@ -748,9 +751,9 @@ export default function Forecast7DayStudio({
           <div style={{ display: 'flex', gap: '6px', background: 'rgba(0,0,0,0.4)', padding: '3px', borderRadius: '8px' }}>
             {[
               { id: 'all', label: 'All 25 Features' },
-              { id: 'static', label: '12 Static' },
+              { id: 'static', label: '12 Dynamic Terrain' },
               { id: 'dynamic', label: '10 Dynamic NWP' },
-              { id: 'satellite', label: '3 Satellite' }
+              { id: 'satellite', label: '3 Spectral Indices' }
             ].map(p => (
               <button
                 key={p.id}
@@ -773,11 +776,11 @@ export default function Forecast7DayStudio({
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {/* Pillar A: 12 Static Parameters */}
+          {/* Pillar A: 12 Dynamic Topographic States */}
           {(activeParamPillar === 'all' || activeParamPillar === 'static') && (
             <div>
               <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#38bdf8', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                🏔️ Pillar 1: Static Topographic & Infrastructure Features (12 Parameters)
+                🏔️ Pillar 1: Dynamic Topographic & Infrastructure States (12 Hydrological Parameters - DEM Stage & Flood Margin)
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
                 {Object.entries(p25.static_parameters).map(([k, v]) => (
@@ -940,3 +943,4 @@ export default function Forecast7DayStudio({
     </div>
   );
 }
+

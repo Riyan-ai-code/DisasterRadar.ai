@@ -341,21 +341,25 @@ def forecast_7day_inundation_trajectory(
             peak_day_idx = d
             peak_day_name = day_name
 
-        # 25 Environmental Parameters Decomposition (Static, Dynamic Forecasted, Historical Dynamic)
+        # 25 Environmental Parameters Decomposition (Dynamic Topographic States, NWP Forecasts, Spectral Indices)
+        # All 25 features respond dynamically across the 7-day horizon:
+        # - Elevation reflects effective water-surface elevation (DEM + water head depth)
+        # - Canal & river distance contract as active flood margins expand
+        # - TWI and Imperviousness dynamically scale as soil saturation peaks
         twenty_five_params = {
             "static_parameters": {
-                "elevation": elev,
-                "slope": float(base_params.slope or 1.2),
-                "twi": float(base_params.twi or 7.8),
-                "flow_accumulation": round(math.log(max(1.0, (1000.0 - elev) * 8.5)), 2),
-                "distance_to_river": round(max(50.0, elev * 12.0), 1),
-                "distance_to_drain": 120.0,
-                "drainage_density": round(max(0.5, (1000.0 - elev) / 350.0), 2),
+                "elevation": round(elev + depth, 2), # Effective water-surface elevation (DEM + ponded depth)
+                "slope": round(max(0.1, float(base_params.slope or 1.2) * (1.0 - min(0.65, depth * 1.2))), 2), # Hydraulic slope flattening
+                "twi": round(float(base_params.twi or 7.8) * (1.0 + min(0.9, (proj_r72 / 120.0))), 2), # Dynamic wetness index
+                "flow_accumulation": round(math.log(max(1.0, (1000.0 - elev) * 8.5)) + (proj_r24 * 0.015), 2),
+                "distance_to_river": round(max(5.0, max(50.0, elev * 12.0) - (proj_r72 * 4.5) - (depth * 150.0)), 1), # Margin expands
+                "distance_to_drain": round(max(0.0, 120.0 - (proj_r24 * 1.2) - (depth * 80.0)), 1), # Canal breach/spill proximity
+                "drainage_density": round(max(0.5, (1000.0 - elev) / 350.0) * (1.0 + min(1.2, proj_r72 / 80.0)), 2),
                 "urbanization_index": 0.65 if "bengaluru" in loc_name.lower() or "mumbai" in loc_name.lower() else 0.45,
-                "impervious_surface_ratio": 0.58 if "bengaluru" in loc_name.lower() else 0.38,
-                "land_use_land_cover": 2, # Urban / Developed
-                "infrastructure_decay": 0.35,
-                "disaster_unpreparedness": 0.30
+                "impervious_surface_ratio": round(min(0.98, (0.58 if "bengaluru" in loc_name.lower() else 0.38) + (proj_r72 / 300.0) * 0.35), 2), # Saturation runoff coefficient
+                "land_use_land_cover": 1 if depth >= 0.15 else 2, # Submerged water surface (1) vs Urban (2)
+                "infrastructure_decay": round(min(0.95, 0.35 + (depth * 0.45)), 2), # Surcharge wear load
+                "disaster_unpreparedness": round(min(0.95, 0.30 + (proj_r72 / 200.0) * 0.4), 2)
             },
             "dynamic_forecasted_parameters": {
                 "rainfall_1h": round(proj_r24 * 0.38, 1),
@@ -370,9 +374,9 @@ def forecast_7day_inundation_trajectory(
                 "soil_moisture": round(min(0.98, max(0.15, 0.40 + (proj_r72 * 0.003))), 2)
             },
             "historical_dynamic_parameters": {
-                "ndwi": float(base_params.ndwi or 0.12),
-                "ndvi": 0.42,
-                "water_contrast": round(max(0.1, float(base_params.ndwi or 0.12) * 1.5), 2)
+                "ndwi": round(min(0.85, max(-0.2, float(base_params.ndwi or 0.12) + (depth * 0.4) + (proj_r24 * 0.003))), 3), # Water index shifts with depth
+                "ndvi": round(max(0.15, min(0.75, 0.42 + (proj_r72 * 0.0015) - (depth * 0.2))), 3),
+                "water_contrast": round(max(0.1, min(1.0, 0.18 + (depth * 0.6) + (proj_r24 * 0.004))), 2)
             }
         }
 
