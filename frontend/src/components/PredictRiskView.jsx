@@ -654,6 +654,100 @@ export default function PredictRiskView({
         </div>
       </div>
 
+      {/* ========================================================================= */}
+      {/* 3-TAB STUDIO NAVIGATION: LIVE SIMULATOR | TODAY'S ACCURACY | 7-DAY FORECAST */}
+      {/* ========================================================================= */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '12px',
+        background: '#090d16',
+        padding: '10px 16px',
+        borderRadius: '14px',
+        border: '1.5px solid rgba(56, 189, 248, 0.35)',
+        marginBottom: '20px',
+        boxShadow: '0 8px 25px rgba(0,0,0,0.6)'
+      }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setStudioTab('live')}
+            style={{
+              background: studioTab === 'live' ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' : 'rgba(255, 255, 255, 0.05)',
+              color: studioTab === 'live' ? '#ffffff' : '#94a3b8',
+              border: studioTab === 'live' ? '1.5px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.1)',
+              padding: '10px 20px',
+              borderRadius: '10px',
+              fontSize: '0.88rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: studioTab === 'live' ? '0 4px 14px rgba(2, 132, 199, 0.45)' : 'none',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <span style={{ fontSize: '1.1rem' }}>⚡</span> Today's Live Assessment & Simulation
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStudioTab('accuracy')}
+            style={{
+              background: studioTab === 'accuracy' ? 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)' : 'rgba(139, 92, 246, 0.12)',
+              color: studioTab === 'accuracy' ? '#ffffff' : '#c084fc',
+              border: studioTab === 'accuracy' ? '1.5px solid #a855f7' : '1px solid rgba(168, 85, 247, 0.4)',
+              padding: '10px 20px',
+              borderRadius: '10px',
+              fontSize: '0.88rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: studioTab === 'accuracy' ? '0 4px 14px rgba(139, 92, 246, 0.45)' : 'none',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <span style={{ fontSize: '1.1rem' }}>📊</span> Today's Model Accuracy ({params.location?.split(',')[0] || 'Bengaluru'} Validated)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStudioTab('forecast7d')}
+            style={{
+              background: studioTab === 'forecast7d' ? 'linear-gradient(135deg, #059669 0%, #047857 100%)' : 'rgba(16, 185, 129, 0.12)',
+              color: studioTab === 'forecast7d' ? '#ffffff' : '#34d399',
+              border: studioTab === 'forecast7d' ? '1.5px solid #10b981' : '1px solid rgba(16, 185, 129, 0.4)',
+              padding: '10px 20px',
+              borderRadius: '10px',
+              fontSize: '0.88rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: studioTab === 'forecast7d' ? '0 4px 14px rgba(5, 150, 105, 0.45)' : 'none',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <span style={{ fontSize: '1.1rem' }}>📅</span> 7-Day Location-Trained Prediction ({params.location?.split(',')[0] || 'Bangalore'})
+          </button>
+        </div>
+
+        <div style={{ fontSize: '0.80rem', color: '#94a3b8' }}>
+          Active Location: <strong style={{ color: '#38bdf8' }}>{params.location || 'Bengaluru, Karnataka'}</strong>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* TAB 1: TODAY'S LIVE ASSESSMENT & STRESS-TEST SIMULATOR                     */}
+      {/* ========================================================================= */}
+      {studioTab === 'live' && (
+        <>
       {/* TOP GLOBAL LOCATION BAR WITH 2-TAB SYSTEM */}
       <div style={{
         background: '#0b1120',
@@ -1073,100 +1167,6 @@ export default function PredictRiskView({
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 3-TAB STUDIO NAVIGATION: LIVE SIMULATOR | TODAY'S ACCURACY | 7-DAY FORECAST */}
-      {/* ========================================================================= */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '12px',
-        background: '#090d16',
-        padding: '8px 12px',
-        borderRadius: '12px',
-        border: '1px solid rgba(56, 189, 248, 0.25)',
-        marginBottom: '20px',
-        boxShadow: '0 6px 20px rgba(0,0,0,0.4)'
-      }}>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => setStudioTab('live')}
-            style={{
-              background: studioTab === 'live' ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' : 'rgba(255, 255, 255, 0.05)',
-              color: studioTab === 'live' ? '#ffffff' : '#94a3b8',
-              border: studioTab === 'live' ? '1px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: studioTab === 'live' ? '0 2px 10px rgba(2, 132, 199, 0.4)' : 'none',
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <span>⚡</span> Today's Live Assessment & Simulation
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStudioTab('accuracy')}
-            style={{
-              background: studioTab === 'accuracy' ? 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)' : 'rgba(255, 255, 255, 0.05)',
-              color: studioTab === 'accuracy' ? '#ffffff' : '#94a3b8',
-              border: studioTab === 'accuracy' ? '1px solid #a855f7' : '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: studioTab === 'accuracy' ? '0 2px 10px rgba(139, 92, 246, 0.4)' : 'none',
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <span>📊</span> Today's Model Accuracy ({params.location?.split(',')[0] || 'Bengaluru'} Validated)
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStudioTab('forecast7d')}
-            style={{
-              background: studioTab === 'forecast7d' ? 'linear-gradient(135deg, #059669 0%, #047857 100%)' : 'rgba(255, 255, 255, 0.05)',
-              color: studioTab === 'forecast7d' ? '#ffffff' : '#94a3b8',
-              border: studioTab === 'forecast7d' ? '1px solid #10b981' : '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: studioTab === 'forecast7d' ? '0 2px 10px rgba(5, 150, 105, 0.4)' : 'none',
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <span>📅</span> 7-Day Location-Trained Prediction ({params.location?.split(',')[0] || 'Bangalore'})
-          </button>
-        </div>
-
-        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-          Active Sector: <strong style={{ color: '#38bdf8' }}>{params.location?.split(',')[0] || 'Bengaluru'}</strong>
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* TAB 1: TODAY'S LIVE ASSESSMENT & STRESS-TEST SIMULATOR                     */}
-      {/* ========================================================================= */}
-      {studioTab === 'live' && (
-        <>
       {/* PRODUCTION MODEL BANNER — Ensemble locked as sole production engine */}
       <div style={{
         background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.10) 0%, rgba(12, 20, 40, 0.95) 100%)',
