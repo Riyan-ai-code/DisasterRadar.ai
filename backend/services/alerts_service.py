@@ -471,9 +471,9 @@ def calculate_rainfall_impact_analysis(base_params: PredictionInput) -> Dict[str
 _WEEKLY_OM_CACHE = {}  # (lat_round, lng_round) -> (timestamp, data)
 
 def get_past_week_alert_telemetry(
-    location: str = "Bengaluru",
-    lat: float = 12.960,
-    lng: float = 77.715,
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
     current_r24: Optional[float] = None,
     current_r72: Optional[float] = None,
     current_prob: Optional[float] = None,
@@ -488,10 +488,13 @@ def get_past_week_alert_telemetry(
     import time
     today = datetime.now()
     records = []
+    effective_loc = location or "Monitored Region"
+    effective_lat = lat if lat is not None else 17.25
+    effective_lng = lng if lng is not None else 81.15
 
     try:
         import requests
-        cache_key = (round(lat, 2), round(lng, 2))
+        cache_key = (round(effective_lat, 2), round(effective_lng, 2))
         now_ts = time.time()
         cached_entry = _WEEKLY_OM_CACHE.get(cache_key)
 
@@ -500,7 +503,7 @@ def get_past_week_alert_telemetry(
         else:
             url = (
                 f"https://api.open-meteo.com/v1/forecast?"
-                f"latitude={lat}&longitude={lng}"
+                f"latitude={effective_lat}&longitude={effective_lng}"
                 f"&past_days=7&forecast_days=1"
                 f"&daily=precipitation_sum,temperature_2m_max,wind_speed_10m_max"
                 f"&timezone=auto"
@@ -596,7 +599,7 @@ def get_past_week_alert_telemetry(
                         "id": f"week-{i}",
                         "date": d_str,
                         "day_name": day_name,
-                        "location": location,
+                        "location": effective_loc,
                         "rainfall_24h_mm": r24,
                         "rainfall_72h_mm": r72,
                         "probability": prob,
@@ -610,7 +613,7 @@ def get_past_week_alert_telemetry(
                     return records
 
     except Exception as e:
-        print(f"Error fetching live 7-day Open-Meteo telemetry for {location}: {e}")
+        print(f"Error fetching live 7-day Open-Meteo telemetry for {effective_loc}: {e}")
 
     # Fallback to realistic day-by-day dates if network unavailable
     fallback_r24 = current_r24 if current_r24 is not None else 0.0
@@ -627,7 +630,7 @@ def get_past_week_alert_telemetry(
             "id": f"week-{i}",
             "date": date_str,
             "day_name": f"{day_name} (Today)" if i == 0 else day_name,
-            "location": location,
+            "location": effective_loc,
             "rainfall_24h_mm": r24,
             "rainfall_72h_mm": r72,
             "probability": prob,

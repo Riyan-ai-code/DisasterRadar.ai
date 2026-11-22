@@ -18,7 +18,23 @@ from fastapi.testclient import TestClient
 from backend.main import app, acknowledge_alert, get_alerts_audit_ledger
 from backend.models.schemas import PredictionInput, CitizenAcknowledgeRequest
 from backend.services.alerts_service import evaluate_multi_factor_alert
-from backend.services.database import get_alerts_audit_log, check_alert_debounce
+from backend.services.database import get_alerts_audit_log, check_alert_debounce, get_db_connection
+
+
+@pytest.fixture(autouse=True, scope="module")
+def cleanup_test_alerts_after_module():
+    """Ensure synthetic test alerts created during pytest runs are cleaned up after the test module completes."""
+    yield
+    conn = get_db_connection()
+    conn.execute("""
+        DELETE FROM disaster_alerts
+        WHERE location LIKE 'Sector-Debounce-Test-%'
+           OR location LIKE 'Sector-Escalation-Test-%'
+           OR location LIKE 'Citizen-Sector-%'
+           OR location = 'Bhayandar Lowland Culvert'
+    """)
+    conn.commit()
+    conn.close()
 
 def test_multi_factor_alert_triggers():
     """Verify that multiple environmental factors (rate of rise, depth, antecedent rain) trigger alerts."""

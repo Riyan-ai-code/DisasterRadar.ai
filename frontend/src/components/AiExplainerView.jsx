@@ -1233,7 +1233,6 @@ Ask me anything regarding **flood prevention techniques**, perimeter sandbag def
         {[
           { id: 'three_questions', label: '🛡️ 3-Question Emergency Hub (Phase 4)', badge: 'Critical Survival' },
           { id: 'evacuation', label: '🚨 Flood Evacuation SOPs', badge: 'Standard SOP' },
-          { id: 'nlp_rag', label: '🆘 NLP SOS Triage & NDMA SOP RAG', badge: 'Phase 6 AI' },
           { id: 'hydrodynamics', label: '🌊 Flood Water Depth & Survival Matrix', badge: 'Life Safety' },
           { id: 'checklist', label: '🚨 Immediate Action Protocol & Evacuation Guide', badge: 'Critical Steps' }
         ].map(tab => (
@@ -1533,126 +1532,6 @@ Ask me anything regarding **flood prevention techniques**, perimeter sandbag def
               </div>
             </div>
           </div>
-
-          {/* DYNAMIC CONFORMAL PREDICTION INTERVAL & WHAT-IF INTERVENTIONS */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '18px', marginTop: '4px' }}>
-            {/* CONFORMAL BOUNDS CARD */}
-            <div style={{
-              background: '#0b1120',
-              border: '1px solid rgba(56, 189, 248, 0.3)',
-              borderRadius: '14px',
-              padding: '20px',
-              boxShadow: '0 4px 16px rgba(0,0,0,0.3)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '1.1rem' }}>🎯</span>
-                  <h4 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: '#f8fafc' }}>
-                    Calibrated Conformal Prediction Bounds
-                  </h4>
-                </div>
-                <span style={{ fontSize: '0.68rem', background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', padding: '2px 8px', borderRadius: '10px', fontWeight: 700, border: '1px solid rgba(56, 189, 248, 0.3)' }}>
-                  95% COVERAGE
-                </span>
-              </div>
-              <p style={{ fontSize: '0.78rem', color: '#94a3b8', lineHeight: 1.5, margin: '0 0 14px 0' }}>
-                Mathematically guaranteed uncertainty bounds calculated over holdout residuals. In life-critical disaster response, point estimates alone are insufficient.
-              </p>
-              
-              <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: '8px', padding: '12px', display: 'flex', justifyContent: 'space-around', alignItems: 'center', marginBottom: '12px' }}>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.68rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Lower Bound (95% CI)</div>
-                  <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#38bdf8' }}>
-                    {explainPkg?.conformal_interval?.lower ?? Math.max(0, (prediction?.probability ?? 42) - 6.2)}%
-                  </div>
-                </div>
-                <div style={{ width: '1px', height: '32px', background: '#334155' }}></div>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.68rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Ensemble Point Risk</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 900, color: (prediction?.probability ?? 42) >= 50 ? '#ef4444' : '#10b981' }}>
-                    {prediction?.probability ?? 42}%
-                  </div>
-                </div>
-                <div style={{ width: '1px', height: '32px', background: '#334155' }}></div>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.68rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Upper Bound (95% CI)</div>
-                  <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#f87171' }}>
-                    {explainPkg?.conformal_interval?.upper ?? Math.min(100, (prediction?.probability ?? 42) + 6.2)}%
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: '#94a3b8' }}>
-                <span>Uncertainty Margin: <strong>±{explainPkg?.conformal_interval?.margin ?? 6.2}%</strong></span>
-                <span>Uncertainty Tier: <strong style={{ color: '#10b981' }}>{explainPkg?.conformal_interval?.uncertaintyTier ?? 'LOW'}</strong></span>
-                <span>Model Consensus: <strong>{explainPkg?.conformal_interval?.divergenceRfXgb ? `${explainPkg.conformal_interval.divergenceRfXgb}% divergence` : 'Tight alignment'}</strong></span>
-              </div>
-            </div>
-
-            {/* ACTIONABLE WHAT-IF INTERVENTIONS CARD */}
-            <div style={{
-              background: '#0b1120',
-              border: '1px solid rgba(16, 185, 129, 0.3)',
-              borderRadius: '14px',
-              padding: '20px',
-              boxShadow: '0 4px 16px rgba(0,0,0,0.3)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '1.1rem' }}>⚡</span>
-                  <h4 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: '#f8fafc' }}>
-                    Actionable Interventions (AI What-If Solver)
-                  </h4>
-                </div>
-                <span style={{ fontSize: '0.68rem', background: 'rgba(16, 185, 129, 0.15)', color: '#34d399', padding: '2px 8px', borderRadius: '10px', fontWeight: 700, border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-                  TARGET: GREEN SAFE HAVEN
-                </span>
-              </div>
-              <p style={{ fontSize: '0.78rem', color: '#94a3b8', lineHeight: 1.5, margin: '0 0 14px 0' }}>
-                Minimal physical and civil interventions calculated by inverse tree perturbation to systematically transition this sector into a safe low-risk haven.
-              </p>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {(explainPkg?.counterfactual_interventions?.length ? explainPkg.counterfactual_interventions : [
-                  {
-                    action: "Clear Stormwater Inlets & Remove Culvert Sediment",
-                    recommendedValue: "Boost Drainage to 85%",
-                    currentValue: "45% Capacity",
-                    estimatedRiskReduction: 16.8,
-                    projectedRisk: 25.2,
-                    targetZone: "Green Safe Haven",
-                    urgency: "HIGH"
-                  },
-                  {
-                    action: "Activate Upstream Detention Reservoirs",
-                    recommendedValue: "Divert 18 kL/s into Retention Basin",
-                    currentValue: "Standard Channel Runoff",
-                    estimatedRiskReduction: 14.5,
-                    projectedRisk: 27.5,
-                    targetZone: "Green Safe Haven",
-                    urgency: "CRITICAL"
-                  }
-                ]).map((ci, idx) => (
-                  <div key={idx} style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: '8px', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                    <div style={{ maxWidth: '68%' }}>
-                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#f8fafc' }}>{ci.action}</div>
-                      <div style={{ fontSize: '0.70rem', color: '#94a3b8', marginTop: '2px' }}>
-                        Directive: <strong style={{ color: '#38bdf8' }}>{ci.recommendedValue}</strong> ({ci.currentValue})
-                      </div>
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#10b981', background: 'rgba(16, 185, 129, 0.15)', padding: '3px 8px', borderRadius: '4px' }}>
-                        -{ci.estimatedRiskReduction}% Risk
-                      </span>
-                      <div style={{ fontSize: '0.68rem', color: '#34d399', marginTop: '3px', fontWeight: 700 }}>
-                        → {ci.projectedRisk}% ({ci.targetZone})
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
         </div>
       )}
 
@@ -1784,7 +1663,7 @@ Ask me anything regarding **flood prevention techniques**, perimeter sandbag def
               </span>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '20px' }}>
               {activeScenarioData.blueprint && activeScenarioData.blueprint.map((card, idx) => (
                 <div key={idx} style={{
                   background: '#0f172a',

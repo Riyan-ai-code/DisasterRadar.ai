@@ -60,5 +60,22 @@ def predict_flood_risk_rf(params: PredictionInput):
         # Neutral fallback if the model file is not present
         prob_percent = 50.0
 
+    # Apply physical SCS-CN runoff bounds for dry and light-rain regimes
+    r24 = float(getattr(params, 'rainfall24h', 0.0) or 0.0)
+    r72 = float(getattr(params, 'rainfall72h', 0.0) or 0.0)
+    if r24 == 0.0 and r72 == 0.0:
+        prob_percent = 0.0
+    elif r24 <= 5.0 and r72 <= 15.0:
+        rain_factor = (r24 / 5.0) * 0.6 + (r72 / 15.0) * 0.4
+        prob_percent = min(round(rain_factor * 18.0, 1), prob_percent)
+    elif r24 == 0.0 and r72 <= 25.0:
+        prob_percent = min(round((r72 / 25.0) * 12.0, 1), prob_percent)
+    elif r24 <= 15.0 and r72 <= 38.0:
+        light_factor = max((r24 - 5.0) / 10.0, (r72 - 15.0) / 23.0, 0.0)
+        prob_percent = min(round(18.5 + min(1.0, light_factor) * 10.5, 1), prob_percent)
+    elif r24 <= 32.0 and r72 <= 68.0:
+        mod_factor = max((r24 - 15.0) / 17.0, (r72 - 38.0) / 30.0, 0.0)
+        prob_percent = min(round(31.0 + min(1.0, mod_factor) * 25.0, 1), prob_percent)
+
     risk_level, risk_class, recommendation = classify_risk(prob_percent)
     return prob_percent, risk_level, risk_class, recommendation

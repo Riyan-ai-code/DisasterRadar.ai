@@ -34,13 +34,14 @@ export default function PredictRiskView({
     temperature: 21.2,
     humidity: 78,
     windSpeed: 12,
-    pressure: 910,
-    elevation: 897,
-    latitude: currentLocation?.lat || 12.9603,
-    longitude: currentLocation?.lng || 77.7151,
+    pressure: 1010,
+    elevation: currentLocation?.elevation ?? 900.0,
+    latitude: currentLocation?.lat ?? 12.9716,
+    longitude: currentLocation?.lng ?? 77.5946,
     location: currentLocation?.name || 'Bengaluru, Karnataka',
     drainageCapacity: 45,
-    ndwi: 0.12
+    slope: 2.5,
+    ndwi: -0.25
   });
   const [livePrediction, setLivePrediction] = useState(initialPrediction || null);
 
@@ -65,8 +66,8 @@ export default function PredictRiskView({
       if (studioTab !== 'accuracy' && studioTab !== 'forecast7d') return;
       setIsLocLoading(true);
       try {
-        const loc = liveParams.location || 'bengaluru';
-        const data = await fetchLocationAccuracy(loc);
+        const loc = liveParams.location || (liveParams.latitude ? `Location (${Number(liveParams.latitude).toFixed(2)}°, ${Number(liveParams.longitude).toFixed(2)}°)` : 'Regional Basin');
+        const data = await fetchLocationAccuracy(loc, liveParams.latitude, liveParams.longitude);
         if (isMounted) setLocationAccuracyData(data);
       } catch (err) {
         console.error('Failed to load location accuracy:', err);
@@ -76,16 +77,16 @@ export default function PredictRiskView({
     }
     loadAccuracy();
     return () => { isMounted = false; };
-  }, [studioTab, liveParams.location]);
+  }, [studioTab, liveParams.location, liveParams.latitude, liveParams.longitude]);
 
-  // Load 7-Day Location-Trained forecast when 'forecast7d' tab is selected or scenario changes
+  // Load 7-Day Location-Trained forecast when 'forecast7d' tab is selected or scenario/location changes
   useEffect(() => {
     let isMounted = true;
     async function load7DayForecast() {
       if (studioTab !== 'forecast7d') return;
       setIsLocLoading(true);
       try {
-        const loc = liveParams.location || 'bengaluru';
+        const loc = liveParams.location || `Location (${Number(liveParams.latitude || 12.97).toFixed(2)}°, ${Number(liveParams.longitude || 77.59).toFixed(2)}°)`;
         const data = await fetchLocation7DayForecast(loc, liveParams, locForecastScenario === 'synoptic' ? null : locForecastScenario);
         if (isMounted) {
           setLocationForecastData(data);
@@ -101,7 +102,7 @@ export default function PredictRiskView({
     }
     load7DayForecast();
     return () => { isMounted = false; };
-  }, [studioTab, liveParams.location, locForecastScenario, liveParams.rainfall24h]);
+  }, [studioTab, liveParams.location, liveParams.latitude, liveParams.longitude, locForecastScenario, liveParams.rainfall24h]);
 
   const [locationQuery, setLocationQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -117,22 +118,16 @@ export default function PredictRiskView({
   });
   const [homeLocation, setHomeLocation] = useState(() => {
     if (propHomeLocation && propHomeLocation.lat) {
-      if (propHomeLocation.isUserExplicitHome) return propHomeLocation;
-      const n = (propHomeLocation.name || '').toLowerCase();
-      if (!n.includes('guwahati') && !n.includes('boka') && !n.includes('boko') && !n.includes('bengaluru')) {
-        return propHomeLocation;
-      }
+      return propHomeLocation;
     }
     try {
       const saved = localStorage.getItem('disasterradar_home_location');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed?.isUserExplicitHome && parsed?.lat) return parsed;
-        const n = (parsed?.name || '').toLowerCase();
-        if (parsed?.lat && !n.includes('guwahati') && !n.includes('boka') && !n.includes('boko') && !n.includes('bengaluru')) return parsed;
+        if (parsed?.lat && parsed?.name && !parsed.name.toLowerCase().includes('kharupetia')) return parsed;
       }
     } catch (e) {}
-    return { name: 'Kharupetia, Assam', country: 'India', lat: 26.5181, lng: 92.1384 };
+    return { name: 'Bengaluru, Karnataka', country: 'India', lat: 12.9716, lng: 77.5946 };
   });
   const [locationTab, setLocationTab] = useState(propLocationTab || 'myLocation'); // 'myLocation' | 'explore'
   const [exploredLocation, setExploredLocation] = useState(propExploredLocation || null);
@@ -149,14 +144,7 @@ export default function PredictRiskView({
 
   useEffect(() => {
     if (propHomeLocation && propHomeLocation.lat) {
-      if (propHomeLocation.isUserExplicitHome) {
-        setHomeLocation(propHomeLocation);
-      } else {
-        const n = (propHomeLocation.name || '').toLowerCase();
-        if (!n.includes('guwahati') && !n.includes('boka') && !n.includes('boko') && !n.includes('bengaluru')) {
-          setHomeLocation(propHomeLocation);
-        }
-      }
+      setHomeLocation(propHomeLocation);
     }
   }, [propHomeLocation]);
 
@@ -398,19 +386,23 @@ export default function PredictRiskView({
     }
 
     const telemetry = await fetchGlobalLiveTelemetry(loc.lat, loc.lng);
+    const elevVal = !isNaN(Number(telemetry.elevation)) ? Number(telemetry.elevation) : 15.0;
+    const r24Val = !isNaN(Number(telemetry.rainfall24h)) ? Number(telemetry.rainfall24h) : 0.0;
     const updated = {
       ...liveParams,
       location: `${loc.name}${loc.country ? ', ' + loc.country : ''}`.trim(),
       latitude: loc.lat,
       longitude: loc.lng,
-      rainfall24h: !isNaN(Number(telemetry.rainfall24h)) ? Number(telemetry.rainfall24h) : 0.0,
+      rainfall24h: r24Val,
       rainfall72h: !isNaN(Number(telemetry.rainfall72h)) ? Number(telemetry.rainfall72h) : 0.0,
       currentRainfall: !isNaN(Number(telemetry.currentRainfall)) ? Number(telemetry.currentRainfall) : 0.0,
       isRaining: Boolean(telemetry.isRaining),
       temperature: !isNaN(Number(telemetry.temperature)) ? Number(telemetry.temperature) : 25.0,
       humidity: !isNaN(Number(telemetry.humidity)) ? Number(telemetry.humidity) : 60.0,
       pressure: !isNaN(Number(telemetry.pressure)) ? Number(telemetry.pressure) : 1013.0,
-      elevation: !isNaN(Number(telemetry.elevation)) ? Number(telemetry.elevation) : 15.0
+      elevation: elevVal,
+      slope: Math.round(Math.max(0.4, Math.min(12.0, elevVal / 28.0)) * 100) / 100,
+      ndwi: Math.round(Math.min(0.45, -0.25 + (r24Val / 150.0)) * 100) / 100
     };
 
     setLiveParams(updated);
@@ -422,13 +414,18 @@ export default function PredictRiskView({
     setIsLoading(true);
     setModelComparison(null);
     setCompareError(null);
+    const elevVal = !isNaN(Number(currentLiveParams.elevation)) ? Number(currentLiveParams.elevation) : 15.0;
+    const r24Val = !isNaN(Number(currentLiveParams.rainfall24h)) ? Number(currentLiveParams.rainfall24h) : 0.0;
     const safeParams = {
       ...currentLiveParams,
-      rainfall24h: !isNaN(Number(currentLiveParams.rainfall24h)) ? Number(currentLiveParams.rainfall24h) : 0.0,
+      rainfall24h: r24Val,
       rainfall72h: !isNaN(Number(currentLiveParams.rainfall72h)) ? Number(currentLiveParams.rainfall72h) : 0.0,
-      elevation: !isNaN(Number(currentLiveParams.elevation)) ? Number(currentLiveParams.elevation) : 15.0,
+      elevation: elevVal,
       humidity: !isNaN(Number(currentLiveParams.humidity)) ? Number(currentLiveParams.humidity) : 60.0,
-      temperature: !isNaN(Number(currentLiveParams.temperature)) ? Number(currentLiveParams.temperature) : 25.0
+      temperature: !isNaN(Number(currentLiveParams.temperature)) ? Number(currentLiveParams.temperature) : 25.0,
+      slope: !isNaN(Number(currentLiveParams.slope)) ? Number(currentLiveParams.slope) : Math.round(Math.max(0.4, Math.min(12.0, elevVal / 28.0)) * 100) / 100,
+      drainageCapacity: !isNaN(Number(currentLiveParams.drainageCapacity)) ? Number(currentLiveParams.drainageCapacity) : 45.0,
+      ndwi: !isNaN(Number(currentLiveParams.ndwi)) ? Number(currentLiveParams.ndwi) : Math.round(Math.min(0.45, -0.25 + (r24Val / 150.0)) * 100) / 100
     };
     try {
       const res = await predictFloodRisk(safeParams, engine);
@@ -1988,90 +1985,6 @@ export default function PredictRiskView({
                 </div>
               ))}
             </div>
-          </div>
-
-          {/* Multi-Model Consensus & Comparison: XGBoost vs Random Forest vs Super-Stack */}
-          <div style={{ background: '#0b1120', border: '1px solid rgba(56, 189, 248, 0.18)', borderRadius: '14px', padding: '20px', boxShadow: '0 8px 30px rgba(0,0,0,0.5)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: modelComparison || compareError ? '14px' : '0', flexWrap: 'wrap', gap: '10px' }}>
-              <div>
-                <h4 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#f8fafc', margin: 0 }}>
-                  Multi-Model Consensus & Comparison
-                </h4>
-                <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                  Evaluates all 3 architectures simultaneously on active telemetry
-                </div>
-              </div>
-              <button
-                onClick={handleCompareModels}
-                disabled={isComparing}
-                style={{
-                  background: 'rgba(56, 189, 248, 0.12)',
-                  border: '1px solid rgba(56, 189, 248, 0.35)',
-                  color: '#38bdf8',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  borderRadius: '8px',
-                  padding: '6px 14px',
-                  cursor: isComparing ? 'default' : 'pointer',
-                  opacity: isComparing ? 0.6 : 1
-                }}
-              >
-                {isComparing ? 'Running 3 Engines...' : '⚡ Compare All 3 Models'}
-              </button>
-            </div>
-
-            {compareError && (
-              <div style={{ fontSize: '0.78rem', color: '#f87171' }}>{compareError}</div>
-            )}
-
-            {modelComparison && (
-              <div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', marginBottom: '12px' }}>
-                  {modelComparison.predictions.map((mp) => {
-                    const isEns = mp.modelId.includes('ensemble');
-                    return (
-                      <div key={mp.modelId} style={{
-                        background: isEns ? 'rgba(168, 85, 247, 0.08)' : '#0f172a',
-                        border: isEns ? '1px solid rgba(168, 85, 247, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
-                        borderRadius: '10px',
-                        padding: '12px 10px'
-                      }}>
-                        <div style={{ fontSize: '0.64rem', color: isEns ? '#c084fc' : '#94a3b8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                          {mp.modelName}
-                        </div>
-                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#f8fafc', margin: '4px 0' }}>
-                          {mp.probability}%
-                        </div>
-                        <div style={{
-                          display: 'inline-block',
-                          fontSize: '0.68rem',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          color: mp.riskClass === 'high' ? '#ef4444' : (mp.riskClass === 'moderate' ? '#eab308' : '#10b981'),
-                          background: mp.riskClass === 'high' ? 'rgba(239, 68, 68, 0.15)' : (mp.riskClass === 'moderate' ? 'rgba(234, 179, 8, 0.15)' : 'rgba(16, 185, 129, 0.15)')
-                        }}>
-                          {mp.riskLevel}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div style={{ fontSize: '0.76rem', color: '#cbd5e1', background: 'rgba(255,255,255,0.03)', padding: '10px 14px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                  <span style={{ fontWeight: 800, color: modelComparison.agreement === 'Consensus' ? '#34d399' : '#f59e0b' }}>
-                    Status: {modelComparison.agreement}
-                  </span>
-                  {' — '}
-                  <span>Spread Delta: {modelComparison.probabilityDelta}%.</span>
-                  {' '}
-                  <span style={{ color: '#94a3b8' }}>
-                    {modelComparison.agreement === 'Consensus'
-                      ? 'Unanimous decision boundary reached across all algorithms.'
-                      : 'Tree decision boundaries diverge — consider Super-Stack weighted consensus as authority.'}
-                  </span>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Civic Recommendation */}

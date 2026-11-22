@@ -36,9 +36,11 @@ class Settings:
     COPERNICUS_EMS_URL: str = os.getenv("COPERNICUS_EMS_URL", "")
 
     # 3. Google Earth Engine & Dynamic World
-    GEE_PROJECT_ID: str = os.getenv("GEE_PROJECT_ID", "")
+    GEE_PROJECT_ID: str = os.getenv("GEE_PROJECT_ID", os.getenv("GOOGLE_CLOUD_PROJECT", ""))
+    GOOGLE_CLOUD_PROJECT: str = os.getenv("GOOGLE_CLOUD_PROJECT", os.getenv("GEE_PROJECT_ID", ""))
+    GOOGLE_APPLICATION_CREDENTIALS: str = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", os.getenv("GEE_PRIVATE_KEY_PATH", ""))
     GEE_SERVICE_ACCOUNT_EMAIL: str = os.getenv("GEE_SERVICE_ACCOUNT_EMAIL", "")
-    GEE_PRIVATE_KEY_PATH: str = os.getenv("GEE_PRIVATE_KEY_PATH", "")
+    GEE_PRIVATE_KEY_PATH: str = os.getenv("GEE_PRIVATE_KEY_PATH", os.getenv("GOOGLE_APPLICATION_CREDENTIALS", ""))
     GEE_SERVICE_ACCOUNT_JSON: str = os.getenv("GEE_SERVICE_ACCOUNT_JSON", "")
     GEE_DATASET_CATALOG_URL: str = os.getenv("GEE_DATASET_CATALOG_URL", "")
 
@@ -71,6 +73,20 @@ class Settings:
 
     # Database & ML Paths
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./disaster_history.db")
+    RAG_DATABASE_URL: str = os.getenv(
+        "RAG_DATABASE_URL",
+        os.getenv("DATABASE_URL", "") if os.getenv("DATABASE_URL", "").startswith("postgresql") else f"sqlite:///{(BASE_DIR / 'data' / 'rag_registry.db').as_posix()}"
+    )
+    CHROMA_HOST: str = os.getenv("CHROMA_HOST", "")
+    CHROMA_PORT: int = int(os.getenv("CHROMA_PORT", 8000))
+    USE_CHROMA_LOCAL: bool = os.getenv("USE_CHROMA_LOCAL", "False").lower() in ("true", "1", "yes")
+    QDRANT_URL: str = os.getenv("QDRANT_URL", "")
+    QDRANT_HOST: str = os.getenv("QDRANT_HOST", "")
+    QDRANT_PORT: int = int(os.getenv("QDRANT_PORT", 6333))
+    QDRANT_API_KEY: str = os.getenv("QDRANT_API_KEY", "")
+    QDRANT_COLLECTION: str = os.getenv("QDRANT_COLLECTION", "ndma_imd_sop_corpus")
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    USE_NEURAL_EMBEDDINGS: bool = os.getenv("USE_NEURAL_EMBEDDINGS", "False").lower() in ("true", "1", "yes")
     XGB_MODEL_PATH: str = os.getenv("XGB_MODEL_PATH", str(ROOT_DIR / "models" / "flood_model.json"))
     RF_MODEL_PATH: str = os.getenv("RF_MODEL_PATH", str(ROOT_DIR / "models" / "random_forest_model.json"))
     METRICS_PATH: str = os.getenv("METRICS_PATH", str(ROOT_DIR / "models" / "metrics.json"))

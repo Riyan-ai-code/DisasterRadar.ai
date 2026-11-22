@@ -6,12 +6,15 @@ backend_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
+# pyrefly: ignore[missing-import]
 from models.schemas import PredictionInput
+# pyrefly: ignore[missing-import]
 from services.timeseries_forecast import (
     get_2year_climatology_baseline,
     forecast_7day_inundation_trajectory,
     REGIONAL_CLIMATOLOGY_PROFILES
 )
+# pyrefly: ignore[missing-import]
 from main import get_7day_climatology_forecast, get_7day_climatology_forecast_get
 
 def test_2year_climatology_baseline_regional():
@@ -60,9 +63,21 @@ def test_7day_inundation_trajectory_contract():
     assert result["climatology_baseline_2year"]["sample_days"] == 730
     assert "summary" in result
     assert "seven_day_forecast" in result
+    assert "past_7days_observed" in result
+    assert "today_observed" in result
+    assert "combined_14day_timeline" in result
 
     forecast_days = result["seven_day_forecast"]
     assert len(forecast_days) == 7
+
+    past_days = result["past_7days_observed"]
+    assert len(past_days) == 7
+    for i, pd in enumerate(past_days):
+        assert pd["dayIndex"] == -7 + i
+        assert pd["is_historical"] is True
+
+    assert result["today_observed"]["dayIndex"] == 0
+    assert len(result["combined_14day_timeline"]) == 15
 
     # 2. Check each day's schema, 4-zone tags, and conformal intervals
     valid_zones = {"Red Zone", "Yellow Zone", "Blue Zone", "Green Zone"}

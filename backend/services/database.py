@@ -223,6 +223,20 @@ def init_database():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast_loc_date ON forecast_history (location_id, forecast_date);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast_generated ON forecast_history (generated_at);")
+
+    # 11. Persistent Google Earth Engine & Geospatial Multi-Tier Cache
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS geospatial_cache (
+        cache_key TEXT PRIMARY KEY,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        radius_meters REAL NOT NULL,
+        features_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_geospatial_coords ON geospatial_cache (latitude, longitude);")
     
     conn.commit()
     
@@ -796,6 +810,7 @@ def get_citizen_reports(limit: int = 50) -> List[Dict[str, Any]]:
         for r in rows
     ]
 
+
 import hashlib
 
 def hash_password(password: str) -> str:
@@ -1108,16 +1123,42 @@ def record_citizen_acknowledgement(alert_id: str, citizen_status: str, comments:
     return {"status": "recorded", "alert_id": alert_id, "citizen_status": citizen_status, "timestamp": now_str}
 
 
-def get_alerts_audit_log(limit: int = 50) -> List[Dict[str, Any]]:
-    """Retrieves chronological alert dispatches with delivery statuses and citizen feedback."""
+def get_alerts_audit_log(
+    limit: int = 50,
+    max_age_hours: Optional[int] = None,
+    only_active: bool = False,
+    exclude_test_rows: bool = False,
+) -> List[Dict[str, Any]]:
+    """Retrieves chronological alert dispatches with delivery statuses and citizen feedback.
+    Supports filtering to only recent (`max_age_hours`), `ACTIVE` status, and excluding synthetic test sectors.
+    """
     conn = get_db_connection()
     cursor = conn.cursor()
-    
-    cursor.execute("""
+
+    clauses: List[str] = []
+    params: List[Any] = []
+
+    if only_active:
+        clauses.append("status = 'ACTIVE'")
+    if max_age_hours is not None and max_age_hours > 0:
+        cutoff_str = (datetime.now() - timedelta(hours=max_age_hours)).strftime("%Y-%m-%d %H:%M:%S")
+        clauses.append("created_at >= ?")
+        params.append(cutoff_str)
+    if exclude_test_rows:
+        clauses.append("location NOT LIKE 'Sector-Debounce-Test-%'")
+        clauses.append("location NOT LIKE 'Sector-Escalation-Test-%'")
+        clauses.append("location NOT LIKE 'Citizen-Sector-%'")
+        clauses.append("location != 'Bhayandar Lowland Culvert'")
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(limit)
+
+    cursor.execute(f"""
     SELECT * FROM disaster_alerts
+    {where_sql}
     ORDER BY created_at DESC
     LIMIT ?
-    """, (limit,))
+    """, tuple(params))
     rows = cursor.fetchall()
     conn.close()
     
@@ -1253,4 +1294,81 @@ def get_forecast_history_records(location_id: Optional[str] = None, limit: int =
         }
         for r in rows
     ]
+
+
+def save_geospatial_cache(
+    cache_key: str,
+    latitude: float,
+    longitude: float,
+    radius_meters: float,
+    features: Dict[str, Any],
+    ttl_hours: int = 24
+) -> bool:
+    """Stores extracted Earth Engine / satellite raster metrics in the persistent cache."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS geospatial_cache (
+            cache_key TEXT PRIMARY KEY,
+            latitude REAL NOT NULL,
+            longitude REAL NOT NULL,
+            radius_meters REAL NOT NULL,
+            features_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        """)
+        now = datetime.now(timezone.utc)
+        created_at = now.isoformat()
+        expires_at = (now + timedelta(hours=ttl_hours)).isoformat()
+        payload_str = json.dumps(features)
+
+        cursor.execute("""
+        INSERT OR REPLACE INTO geospatial_cache (
+            cache_key, latitude, longitude, radius_meters, features_json, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (cache_key, latitude, longitude, radius_meters, payload_str, created_at, expires_at))
+        
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"Error saving geospatial cache: {e}")
+        return False
+
+
+def get_geospatial_cache(cache_key: str) -> Optional[Dict[str, Any]]:
+    """Retrieves non-expired cached geospatial data for a given cache key."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS geospatial_cache (
+            cache_key TEXT PRIMARY KEY,
+            latitude REAL NOT NULL,
+            longitude REAL NOT NULL,
+            radius_meters REAL NOT NULL,
+            features_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        """)
+        now_str = datetime.now(timezone.utc).isoformat()
+
+        cursor.execute("""
+        SELECT features_json, expires_at FROM geospatial_cache
+        WHERE cache_key = ? AND expires_at > ?
+        """, (cache_key, now_str))
+
+        row = cursor.fetchone()
+        conn.close()
+
+        if row:
+            return json.loads(row["features_json"])
+        return None
+    except Exception as e:
+        print(f"Error reading geospatial cache: {e}")
+        return None
+
 

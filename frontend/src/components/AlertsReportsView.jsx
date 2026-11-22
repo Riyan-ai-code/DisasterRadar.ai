@@ -92,8 +92,8 @@ export default function AlertsReportsView({
   // Active Location & Telemetry State
   const [activeLoc, setActiveLoc] = useState(() => {
     if (currentLocation && typeof currentLocation === 'object') return currentLocation;
-    if (typeof currentLocation === 'string') return { name: currentLocation, country: '', lat: 26.5181, lng: 92.1384 };
-    return { name: 'Kharupetia, Assam', country: 'India', lat: 26.5181, lng: 92.1384, elevation: 48 };
+    if (typeof currentLocation === 'string') return { name: currentLocation, country: '', lat: 12.9716, lng: 77.5946 };
+    return { name: 'Bengaluru, Karnataka', country: 'India', lat: 12.9716, lng: 77.5946, elevation: 900 };
   });
 
   const [activeTelemetry, setActiveTelemetry] = useState(params || {
@@ -187,11 +187,27 @@ export default function AlertsReportsView({
       }
       if (impact) setRainfallImpact(impact);
       if (weekly) setWeeklyReport(weekly);
-      if (mhRes?.alerts) setMultiHazardAlerts(mhRes.alerts);
+      if (mhRes?.alerts) setMultiHazardAlerts(mhRes.alerts.slice(0, 10));
     }).finally(() => {
       setLoading(false);
     });
   }, [locName, locLat, locLng, currentR24, currentR72, currentElev]);
+
+  // Keep Multi-Hazard Feed live-updating (up to 5 flood + 5 cyclone, max 10 items)
+  useEffect(() => {
+    const refreshMultiHazard = async () => {
+      try {
+        const mhRes = await fetchSystemMultiHazardAlerts('ALL');
+        if (mhRes?.alerts) {
+          setMultiHazardAlerts(mhRes.alerts.slice(0, 10));
+        }
+      } catch (e) {
+        // non-fatal background poll
+      }
+    };
+    const intervalId = setInterval(refreshMultiHazard, 30000);
+    return () => clearInterval(intervalId);
+  }, []);
 
   const loadAuditLedger = useCallback(async () => {
     setAuditLoading(true);
@@ -1083,156 +1099,6 @@ export default function AlertsReportsView({
             </p>
           </div>
 
-          {/* PHASE 3 (P1): MULTI-FACTOR TRIGGER CRITERIA EVALUATION MATRIX */}
-          <div style={{
-            background: '#0b1120',
-            border: '1px solid rgba(56, 189, 248, 0.25)',
-            borderRadius: '12px',
-            padding: '20px',
-            marginTop: '20px',
-            boxShadow: '0 4px 16px rgba(0,0,0,0.3)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '1.2rem' }}>🛡️</span>
-                  <strong style={{ fontSize: '1rem', color: '#f8fafc' }}>
-                    Multi-Factor Trigger Evaluation Matrix (P1 Anti-False-Alarm Engine)
-                  </strong>
-                  <span style={{
-                    fontSize: '0.72rem',
-                    background: 'rgba(56, 189, 248, 0.15)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    fontWeight: 700
-                  }}>
-                    P1 ROBUST ALERTING
-                  </span>
-                </div>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>
-                  Alerts require multi-factor corroboration across acute rate-of-rise, antecedent saturation, physical depth tiers, and upstream hydrodynamics to avoid single-threshold false alarms.
-                </p>
-              </div>
-
-              <div style={{
-                background: alertScore?.delivery_status === 'SUPPRESSED_DEBOUNCED' ? 'rgba(245, 158, 11, 0.15)' : (isThresholdCrossed ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)'),
-                border: `1px solid ${alertScore?.delivery_status === 'SUPPRESSED_DEBOUNCED' ? '#f59e0b' : (isThresholdCrossed ? '#ef4444' : '#10b981')}`,
-                borderRadius: '8px',
-                padding: '6px 12px',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                color: alertScore?.delivery_status === 'SUPPRESSED_DEBOUNCED' ? '#fbbf24' : (isThresholdCrossed ? '#f87171' : '#34d399')
-              }}>
-                {alertScore?.delivery_status === 'SUPPRESSED_DEBOUNCED'
-                  ? '🟡 DEBOUNCED (60-min Quiet Window Active)'
-                  : (alertScore?.delivery_status === 'ESCALATED_BYPASS'
-                    ? '🔴 ESCALATION BYPASS (Tier Jump)'
-                    : (isThresholdCrossed ? '🟢 ACTIVE CIVIL DEFENSE DISPATCH' : '⚪ MONITORING (Below Danger Line)'))}
-              </div>
-            </div>
-
-            {/* 6 CRITERIA GRID */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
-              {/* Criterion 1: Ensemble Confidence */}
-              <div style={{ background: '#0f172a', border: `1px solid ${curProb >= 50 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(255, 255, 255, 0.08)'}`, borderRadius: '8px', padding: '12px 14px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600 }}>1. Ensemble ML Probability</span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: curProb >= 50 ? '#ef4444' : '#10b981' }}>
-                    {curProb >= 50 ? 'TRIGGERED' : 'CLEARED'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc', margin: '4px 0 2px 0' }}>
-                  {curProb}% <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 400 }}>(Threshold: 50.0%)</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                  {curProb >= 75 ? 'Critical Super-Stack consensus' : (curProb >= 50 ? 'Medium confidence flood watch' : 'Model indicates safe drainage limits')}
-                </div>
-              </div>
-
-              {/* Criterion 2: Instantaneous Rate-of-Rise */}
-              <div style={{ background: '#0f172a', border: `1px solid ${(currentR24 / 24) >= 12.0 || currentR24 >= 50.0 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(255, 255, 255, 0.08)'}`, borderRadius: '8px', padding: '12px 14px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600 }}>2. Acute Rate of Rise</span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: (currentR24 / 24) >= 12.0 || currentR24 >= 50.0 ? '#ef4444' : '#10b981' }}>
-                    {(currentR24 / 24) >= 12.0 || currentR24 >= 50.0 ? 'SURCHARGED' : 'NORMAL'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc', margin: '4px 0 2px 0' }}>
-                  {(currentR24 / 24).toFixed(1)} mm/h <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 400 }}>(Acute limit: 12.0 mm/h)</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                  {(currentR24 / 24) >= 12.0 ? 'Overland surface gutter velocity breached' : 'Precipitation within absorption capacity'}
-                </div>
-              </div>
-
-              {/* Criterion 3: Antecedent Soil Saturation */}
-              <div style={{ background: '#0f172a', border: `1px solid ${currentR72 >= 85.0 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(255, 255, 255, 0.08)'}`, borderRadius: '8px', padding: '12px 14px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600 }}>3. 72h Antecedent Saturation</span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: currentR72 >= 85.0 ? '#ef4444' : '#10b981' }}>
-                    {currentR72 >= 85.0 ? 'SATURATED' : 'BUFFER AVAIL'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc', margin: '4px 0 2px 0' }}>
-                  {currentR72} mm <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 400 }}>(Limit: 85.0 mm)</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                  {currentR72 >= 85.0 ? 'Soil moisture capacity depleted; zero percolation' : 'Soil can absorb additional rainfall'}
-                </div>
-              </div>
-
-              {/* Criterion 4: Physical Water Depth Hazard */}
-              <div style={{ background: '#0f172a', border: `1px solid ${(alertScore?.inundation_physics?.depth_meters || (isThresholdCrossed ? 0.35 : 0.05)) >= 0.15 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(255, 255, 255, 0.08)'}`, borderRadius: '8px', padding: '12px 14px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600 }}>4. Physical Inundation Depth</span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: (alertScore?.inundation_physics?.depth_meters || (isThresholdCrossed ? 0.35 : 0.05)) >= 0.15 ? '#ef4444' : '#10b981' }}>
-                    {(alertScore?.inundation_physics?.depth_meters || (isThresholdCrossed ? 0.35 : 0.05)) >= 0.45 ? 'TIER 3 DANGER' : ((alertScore?.inundation_physics?.depth_meters || (isThresholdCrossed ? 0.35 : 0.05)) >= 0.15 ? 'TIER 2 STALL' : 'TIER 0-1 OK')}
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc', margin: '4px 0 2px 0' }}>
-                  {alertScore?.inundation_physics?.depth_meters ?? (isThresholdCrossed ? 0.35 : 0.05)} m <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 400 }}>(Exhaust: 0.15m | Door: 0.45m)</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                  {alertScore?.inundation_physics?.life_safety_directive || 'Normal traffic transit permitted.'}
-                </div>
-              </div>
-
-              {/* Criterion 5: Upstream Catchment Inflow */}
-              <div style={{ background: '#0f172a', border: `1px solid ${(alertScore?.catchment?.peak_flow_m3s || (currentR24 >= 50 ? 28.5 : 12.0)) >= 25.0 ? 'rgba(239, 68, 68, 0.4)' : 'rgba(255, 255, 255, 0.08)'}`, borderRadius: '8px', padding: '12px 14px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600 }}>5. Upstream Basin Runoff</span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: (alertScore?.catchment?.peak_flow_m3s || (currentR24 >= 50 ? 28.5 : 12.0)) >= 25.0 ? '#ef4444' : '#10b981' }}>
-                    {(alertScore?.catchment?.peak_flow_m3s || (currentR24 >= 50 ? 28.5 : 12.0)) >= 25.0 ? 'SURGE WAVE' : 'CONTROLLED'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc', margin: '4px 0 2px 0' }}>
-                  {alertScore?.catchment?.peak_flow_m3s ?? (currentR24 >= 50 ? 28.5 : 12.0)} m³/s <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 400 }}>(Surge limit: 25.0 m³/s)</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                  Upstream lag ~{alertScore?.catchment?.transit_time_hours ?? 2.8}h transit time to local flood basin
-                </div>
-              </div>
-
-              {/* Criterion 6: Low-Contour Topography */}
-              <div style={{ background: '#0f172a', border: `1px solid ${currentElev < 10.0 ? 'rgba(245, 158, 11, 0.4)' : 'rgba(255, 255, 255, 0.08)'}`, borderRadius: '8px', padding: '12px 14px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 600 }}>6. Topography & Elevation</span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: currentElev < 10.0 ? '#f59e0b' : '#10b981' }}>
-                    {currentElev < 10.0 ? 'DEPRESSION' : 'ELEVATED'}
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f8fafc', margin: '4px 0 2px 0' }}>
-                  {currentElev} m MSL <span style={{ fontSize: '0.74rem', color: '#94a3b8', fontWeight: 400 }}>(Copernicus DEM)</span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                  {currentElev < 10.0 ? 'Lowland sink with reduced gravity drainage slope' : 'Sufficient topographic gradient for stormwater discharge'}
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* CITIZEN SAFETY CONFIRMATION & GROUND-TRUTH RESPONSE FEEDBACK LOOP */}
           <div style={{
             background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.95) 0%, rgba(30, 41, 59, 0.95) 100%)',
@@ -1674,6 +1540,7 @@ export default function AlertsReportsView({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {multiHazardAlerts
               .filter(a => hazardFilter === 'ALL' || (a.hazardType || 'FLOOD').includes(hazardFilter))
+              .slice(0, 10)
               .map((alertItem) => {
                 const isCyc = (alertItem.hazardType || '').includes('CYCLONE');
                 const borderColor = isCyc ? 'rgba(245, 158, 11, 0.45)' : 'rgba(56, 189, 248, 0.35)';

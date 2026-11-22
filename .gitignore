@@ -39,5 +39,10 @@ frontend-vanilla/
 
 # Large datasets (>100MB) and local databases
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
+backend/data/backups/
+backend/data/raw_docs/
+backend/data/vector_store/
 modis_flood_features_paling cleaning (1).csv

@@ -147,12 +147,36 @@ class APIKeyHandlers:
         }
 
     @classmethod
+    def get_earth_engine_handler(cls) -> Dict[str, Any]:
+        from services.earth_engine_service import earth_engine_service
+        ee_status = earth_engine_service.get_status()
+        is_auth = ee_status.get("is_authenticated", False)
+        return {
+            "name": "Google Earth Engine & Satellite Earth Observation",
+            "service": "earth_engine_api",
+            "mode": "CUSTOM_KEY" if is_auth else "KEYLESS_FREE",
+            "status": "ACTIVE",
+            "is_free": True,
+            "requires_payment": False,
+            "current_provider": (
+                f"Google Earth Engine API ({ee_status.get('project_id', 'Active')})"
+                if is_auth
+                else "Copernicus GLO-90 DEM & Sentinel-2 Calibrated Engine (Keyless Standby)"
+            ),
+            "activation_instructions": [
+                "Currently operational. Official earthengine-api package is installed.",
+                "To authenticate Google Earth Engine: Set GOOGLE_APPLICATION_CREDENTIALS or GEE_SERVICE_ACCOUNT_JSON and GEE_PROJECT_ID in .env."
+            ]
+        }
+
+    @classmethod
     def get_all_handlers_status(cls) -> Dict[str, Any]:
         """Returns consolidated health and configuration state for all handlers."""
         handlers = [
             cls.get_weather_handler(),
             cls.get_elevation_handler(),
             cls.get_satellite_spectral_handler(),
+            cls.get_earth_engine_handler(),
             cls.get_geocoding_handler(),
             cls.get_map_tiles_handler(),
             cls.get_cyclone_telemetry_handler()

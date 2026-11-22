@@ -103,3 +103,23 @@ def test_location_training_api_endpoints():
     assert len(post_res["seven_day_forecast"]) == 7
     assert post_res["summary"]["peak_probability"] >= 0.0
 
+
+def test_custom_user_location_7day_prediction():
+    """Verify system dynamically uses user's selected location, latitude, and longitude."""
+    aswaraopeta_inp = PredictionInput(
+        location="Aswaraopeta, Telangana",
+        latitude=17.25,
+        longitude=81.15,
+        elevation=112.0,
+        drainageCapacity=35.0,
+        rainfall24h=15.0,
+        rainfall72h=30.0
+    )
+    pred = get_location_7day_prediction("Aswaraopeta", params=aswaraopeta_inp)
+    assert "Aswaraopeta" in pred["location"]
+    assert pred["latitude"] == 17.25
+    assert pred["longitude"] == 81.15
+    assert pred["elevation"] == 112.0
+    assert len(pred["seven_day_forecast"]) == 7
+
+

@@ -213,7 +213,8 @@ def build_feature_row(params: PredictionInput) -> dict:
     if getattr(params, 'ndwi', None) is not None and params.ndwi is not None:
         ndwi = round(float(params.ndwi), 3)
     else:
-        ndwi = round(max(-0.6, min(0.65, (hum - 50.0) / 75.0 + (r72 / 400.0) * 0.3)), 3)
+        # Standard Land NDWI Baseline (-0.5 to -0.1). Turns positive only with severe antecedent precipitation or open water
+        ndwi = round(max(-0.55, min(0.60, -0.35 + (r72 / 160.0) * 0.45 + (r24 / 90.0) * 0.25 + ((hum - 50.0) / 250.0) * 0.08)), 3)
 
     if getattr(params, 'ndvi', None) is not None and params.ndvi is not None:
         ndvi = round(float(params.ndvi), 3)
@@ -243,7 +244,15 @@ def build_feature_row(params: PredictionInput) -> dict:
     drainage_stress = round(float(estimated_runoff_demand / effective_drainage), 3)
 
     # Ponding Hazard: Scaled by precipitation, terrain depression, flow accumulation, and distance to drain
-    rain_weight = min(1.0, (r24 * 1.5 + r72 * 0.4) / 25.0) if (r24 > 0.0 or r72 > 5.0) else 0.05
+    # Without active precipitation or antecedent saturation, dry terrain has 0 active ponding hazard
+    total_rain_drive = (r24 * 1.5 + r72 * 0.4)
+    if total_rain_drive <= 0.0:
+        rain_weight = 0.0
+    elif total_rain_drive < 5.0:
+        rain_weight = (total_rain_drive / 25.0) * 0.35
+    else:
+        rain_weight = min(1.0, total_rain_drive / 25.0)
+
     raw_dep = (100.0 - min(elev, 100.0)) / (slope + 0.1)
     flow_mult = 1.0 + min(2.0, flow_accumulation / 50.0)
     drain_dist_mult = min(1.8, max(0.7, (distance_to_drain / 100.0) ** 0.25))

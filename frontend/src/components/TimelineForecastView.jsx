@@ -12,16 +12,16 @@ export default function TimelineForecastView({
 }) {
   // Unify props
   const effectiveParams = parameters || params || {
-    location: currentLocation?.name || 'Kharupetia, Assam',
-    latitude: currentLocation?.lat || 26.5181,
-    longitude: currentLocation?.lng || 92.1384,
-    elevation: currentLocation?.elevation || 48,
+    location: currentLocation?.name || 'Bengaluru, Karnataka',
+    latitude: currentLocation?.lat || 12.9716,
+    longitude: currentLocation?.lng || 77.5946,
+    elevation: currentLocation?.elevation || 900,
     drainageCapacity: 45,
-    rainfall24h: 18.0,
-    rainfall72h: 32.0,
+    rainfall24h: 0.0,
+    rainfall72h: 0.0,
     temperature: 25.0,
-    humidity: 78.0,
-    windSpeed: 14.0
+    humidity: 65.0,
+    windSpeed: 12.0
   };
   const effectiveLocation = locationName || currentLocation?.name || effectiveParams?.location || 'Monitored Sector';
 

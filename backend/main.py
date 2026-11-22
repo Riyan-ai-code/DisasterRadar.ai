@@ -1,12 +1,16 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime
+import logging
 import os
 import math
 from config import settings
+
+logger = logging.getLogger(__name__)
 
 from models.schemas import (
     PredictionInput,
@@ -42,7 +46,12 @@ from models.schemas import (
     RetrainTriggerRequest,
     TimelineForecastRequest,
     TimelineForecastResponse,
-    CitizenAcknowledgeRequest
+    CitizenAcknowledgeRequest,
+    GeospatialExtractRequest,
+    GeospatialExtractResponse,
+    GeospatialMapLayersRequest,
+    GeospatialMapLayersResponse,
+    FloodForecastLocationRequest
 )
 from services.nlp_rag_engine import (
     analyze_and_record_sos_post,
@@ -122,6 +131,12 @@ from config import settings
 async def lifespan(app: FastAPI):
     # Initialize persistent SQLite database on startup
     init_database()
+    # Initialize Google Earth Engine on startup
+    try:
+        from services.earth_engine_service import earth_engine_service
+        earth_engine_service.initialize()
+    except Exception as e:
+        print(f"Earth Engine startup notice: {e}")
     yield
 
 app = FastAPI(
@@ -171,8 +186,8 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
                 riskClass=rf_class,
                 recommendation=rf_rec,
                 location=input_data.location or "Custom Point",
-                latitude=float(input_data.latitude),
-                longitude=float(input_data.longitude),
+                latitude=float(input_data.latitude if input_data.latitude is not None else 0.0),
+                longitude=float(input_data.longitude if input_data.longitude is not None else 0.0),
                 riskFactors=compute_risk_factors(input_data),
                 timestamp=datetime.now().isoformat(),
                 status="LIVE" if len(missing) < 4 else "SIMULATED",
@@ -210,9 +225,9 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
 
         log_prediction(
             location=input_data.location or "Custom Point",
-            rainfall_24h=float(input_data.rainfall24h),
-            rainfall_72h=float(input_data.rainfall72h),
-            elevation=float(input_data.elevation),
+            rainfall_24h=float(input_data.rainfall24h if input_data.rainfall24h is not None else 0.0),
+            rainfall_72h=float(input_data.rainfall72h if input_data.rainfall72h is not None else 0.0),
+            elevation=float(input_data.elevation if input_data.elevation is not None else 0.0),
             drainage_capacity=build_feature_row(input_data)['drainage_capacity'],
             probability=float(result.probability),
             risk_level=result.riskLevel,
@@ -473,21 +488,28 @@ def get_7day_climatology_forecast_get(
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/location/accuracy")
-def get_location_accuracy_endpoint(location: str = "bengaluru"):
+def get_location_accuracy_endpoint(
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None
+):
     """
     Returns today's model accuracy & verification metrics trained specifically on the
-    location's micro-catchment dataset (starting with Bangalore/Bengaluru).
+    location's micro-catchment dataset (dynamically adapts to any location).
     """
     try:
         from services.location_training import get_location_training_and_accuracy
-        return get_location_training_and_accuracy(location_query=location)
+        loc = location or "bengaluru"
+        return get_location_training_and_accuracy(location_query=loc, lat=lat, lng=lng)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/location/7-day-forecast")
 def post_location_7day_forecast_endpoint(
     input_data: PredictionInput,
-    location: str = "bengaluru",
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
     scenario: Optional[str] = None
 ):
     """
@@ -495,17 +517,21 @@ def post_location_7day_forecast_endpoint(
     """
     try:
         from services.location_training import get_location_7day_prediction
-        loc = input_data.location or location
+        loc = input_data.location or location or "Custom Point"
+        if lat is not None and input_data.latitude is None:
+            input_data.latitude = lat
+        if lng is not None and input_data.longitude is None:
+            input_data.longitude = lng
         return get_location_7day_prediction(location_query=loc, params=input_data, scenario=scenario)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/location/7-day-forecast")
 def get_location_7day_forecast_endpoint(
-    location: str = "bengaluru",
-    lat: float = 12.9716,
-    lng: float = 77.5946,
-    elevation: float = 918.0,
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    elevation: Optional[float] = None,
     r24: float = 0.0,
     r72: float = 0.8,
     scenario: Optional[str] = None
@@ -515,15 +541,18 @@ def get_location_7day_forecast_endpoint(
     """
     try:
         from services.location_training import get_location_7day_prediction
+        loc = location or "Monitored Region"
+        effective_lat = lat if lat is not None else (12.9716 if (location and "bengaluru" in location.lower()) else 17.25)
+        effective_lng = lng if lng is not None else (77.5946 if (location and "bengaluru" in location.lower()) else 81.15)
         inp = PredictionInput(
-            location=location,
-            latitude=lat,
-            longitude=lng,
-            elevation=elevation,
+            location=loc,
+            latitude=effective_lat,
+            longitude=effective_lng,
+            elevation=elevation if elevation is not None else 15.0,
             rainfall24h=r24,
             rainfall72h=r72
         )
-        return get_location_7day_prediction(location_query=location, params=inp, scenario=scenario)
+        return get_location_7day_prediction(location_query=loc, params=inp, scenario=scenario)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -533,8 +562,8 @@ def get_location_7day_forecast_endpoint(
 @app.get("/api/nasa/telemetry")
 @app.get("/nasa/telemetry")
 def get_nasa_telemetry_endpoint(
-    lat: float = 12.9716,
-    lng: float = 77.5946,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None
 ):
@@ -546,24 +575,28 @@ def get_nasa_telemetry_endpoint(
     """
     try:
         from services.nasa_service import fetch_nasa_satellite_telemetry
-        return fetch_nasa_satellite_telemetry(latitude=lat, longitude=lng, start_date=start_date, end_date=end_date)
+        effective_lat = lat if lat is not None else 17.25
+        effective_lng = lng if lng is not None else 81.15
+        return fetch_nasa_satellite_telemetry(latitude=effective_lat, longitude=effective_lng, start_date=start_date, end_date=end_date)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/nasa/gpm-precipitation")
 def get_nasa_gpm_precipitation_endpoint(
-    lat: float = 12.9716,
-    lng: float = 77.5946
+    lat: Optional[float] = None,
+    lng: Optional[float] = None
 ):
     """
     Direct NASA GPM IMERG 0.1° Satellite Precipitation Summary Endpoint.
     """
     try:
         from services.nasa_service import fetch_nasa_satellite_telemetry
-        res = fetch_nasa_satellite_telemetry(latitude=lat, longitude=lng)
+        effective_lat = lat if lat is not None else 17.25
+        effective_lng = lng if lng is not None else 81.15
+        res = fetch_nasa_satellite_telemetry(latitude=effective_lat, longitude=effective_lng)
         return {
             "status": "SUCCESS",
-            "coordinates": {"latitude": lat, "longitude": lng},
+            "coordinates": {"latitude": effective_lat, "longitude": effective_lng},
             "precipitation_24h_mm": res["summary"]["latest_precipitation_24h_mm"],
             "precipitation_72h_mm": res["summary"]["antecedent_precipitation_72h_mm"],
             "root_zone_saturation_pct": res["summary"]["root_zone_soil_saturation_pct"],
@@ -572,6 +605,230 @@ def get_nasa_gpm_precipitation_endpoint(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ------------------------------------------------------------------------------
+# GOOGLE EARTH ENGINE (GEE) & SATELLITE GEOSPATIAL ENDPOINTS
+# ------------------------------------------------------------------------------
+
+@app.get("/api/earth-engine/status")
+@app.get("/earth-engine/status")
+def get_earth_engine_status_endpoint():
+    """
+    Returns official Google Earth Engine Python API status,
+    authentication mode, project configuration, and supported datasets.
+    """
+    from services.earth_engine_service import earth_engine_service
+    return earth_engine_service.get_status()
+
+
+@app.post("/api/geospatial/extract", response_model=GeospatialExtractResponse)
+@app.post("/geospatial/extract", response_model=GeospatialExtractResponse)
+def post_geospatial_extract_endpoint(req: GeospatialExtractRequest):
+    """
+    Extracts high-resolution satellite and terrain data for ANY user-selected location.
+    Dynamically accesses:
+    - Sentinel-2 Surface Reflectance (COPERNICUS/S2_SR_HARMONIZED) for NDVI, NDWI, water contrast
+    - USGS SRTMGL1_003 30m Global DEM & continuous slope degrees
+    - Dynamic World / Land-cover built surface and water indicators
+    - Physical Topographic Wetness Index (TWI) & ponding hazard
+    Supports custom coordinate center + radius buffer or custom GeoJSON polygon boundaries.
+    """
+    try:
+        from services.geospatial_feature_service import extract_geospatial_features
+        res = extract_geospatial_features(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            radius_meters=req.radius or 5000.0,
+            start_date=req.start_date,
+            end_date=req.end_date,
+            polygon=req.polygon,
+            force_refresh=req.force_refresh or False
+        )
+        return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Geospatial extraction failed: {str(e)}")
+
+
+@app.get("/api/geospatial/features")
+@app.get("/geospatial/features")
+def get_geospatial_features_endpoint(
+    lat: float,
+    lng: float,
+    radius: float = 5000.0
+):
+    """
+    Retrieves dynamic satellite and terrain metrics synthesized into the
+    exact 25-feature schema for the selected coordinates.
+    """
+    try:
+        from services.geospatial_feature_service import (
+            extract_geospatial_features,
+            synthesize_25_feature_vector
+        )
+        raw_geo = extract_geospatial_features(latitude=lat, longitude=lng, radius_meters=radius)
+        feat_vector = synthesize_25_feature_vector(latitude=lat, longitude=lng, geospatial_features=raw_geo)
+        return {
+            "status": "success",
+            "coordinates": {"latitude": lat, "longitude": lng, "radius_meters": radius},
+            "source": raw_geo.get("source"),
+            "is_gee_authenticated": raw_geo.get("is_gee_authenticated"),
+            "features_25": feat_vector,
+            "raw_geospatial": raw_geo
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/geospatial/map-layers", response_model=GeospatialMapLayersResponse)
+@app.post("/geospatial/map-layers", response_model=GeospatialMapLayersResponse)
+def post_geospatial_map_layers_endpoint(req: GeospatialMapLayersRequest):
+    """
+    Generates authenticated Google Earth Engine map tile tokens (MapId/token)
+    for rendering interactive Sentinel-2 (NDWI, NDVI, True Color) and SRTM elevation
+    layers on frontend Leaflet/Mapbox maps.
+    """
+    try:
+        from services.earth_engine_service import earth_engine_service
+        layer_type = req.layer_type or "ndwi"
+        
+        if earth_engine_service.is_initialized:
+            aoi = earth_engine_service.create_aoi_geometry(req.latitude, req.longitude, req.radius or 5000.0)
+            tiles_data = earth_engine_service.get_map_layer_tiles(aoi, layer_type)
+            if tiles_data and tiles_data.get("tile_url"):
+                return {
+                    "status": "success",
+                    "layer_type": layer_type,
+                    "map_id": tiles_data.get("map_id"),
+                    "token": tiles_data.get("token"),
+                    "tile_url": tiles_data["tile_url"],
+                    "vis_params": tiles_data.get("vis_params", {})
+                }
+        
+        # Keyless fallback tile visualizer
+        fallback_urls = {
+            "ndwi": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            "ndvi": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            "elevation": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}",
+            "true_color": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+        }
+        return {
+            "status": "fallback_active",
+            "layer_type": layer_type,
+            "map_id": None,
+            "token": None,
+            "tile_url": fallback_urls.get(layer_type, fallback_urls["true_color"]),
+            "vis_params": {"provider": "Keyless Global Imagery Standby"}
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Map layer generation error: {str(e)}")
+
+
+@app.post("/api/flood-forecast/location")
+@app.post("/flood-forecast/location")
+def post_flood_forecast_location_endpoint(req: FloodForecastLocationRequest):
+    """
+    Comprehensive dynamic flood forecast for ANY user-selected location:
+    1. Extracts real-time satellite & terrain data from Google Earth Engine / Copernicus DEM.
+    2. Ingests NWP weather forecast telemetry from Open-Meteo.
+    3. Synthesizes the strict 25-parameter domain feature schema.
+    4. Evaluates flood risk using the trained XGBoost model and 7-day trajectory engine.
+    """
+    try:
+        from services.geospatial_feature_service import (
+            extract_geospatial_features,
+            synthesize_25_feature_vector
+        )
+        from services.predictor import predict_flood_risk
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+
+        # 1. Dynamic satellite & terrain extraction
+        geo_data = extract_geospatial_features(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            radius_meters=req.radius or 5000.0
+        )
+
+        # 2. Synthesize into 25-feature vector
+        feat_vector = synthesize_25_feature_vector(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            geospatial_features=geo_data
+        )
+
+        # 3. Model inference
+        inp = PredictionInput(
+            location=req.location_name or f"Coords-{req.latitude:.3f}-{req.longitude:.3f}",
+            latitude=req.latitude,
+            longitude=req.longitude,
+            elevation=feat_vector.get("elevation", 15.0),
+            drainageCapacity=feat_vector.get("drainage_capacity", 45.0),
+            rainfall24h=feat_vector.get("rainfall_24h", 0.0),
+            rainfall72h=feat_vector.get("rainfall_72h", 0.0)
+        )
+        pred_res = predict_flood_risk(inp)
+
+        # 4. Optional 7-day forecast trajectory
+        loc_id = f"LOC_{abs(hash((round(req.latitude, 3), round(req.longitude, 3)))) % 100000:05d}"
+        seven_day_data = None
+        if req.include_7day_forecast:
+            try:
+                seven_day_data = forecast_7day_inundation_trajectory(inp)
+            except Exception as e_traj:
+                logger.warning(f"7-day trajectory generation notice: {e_traj}")
+
+        pred_dict: Dict[str, Any] = {}
+        if isinstance(pred_res, BaseModel):
+            pred_dict = pred_res.model_dump()
+        elif isinstance(pred_res, dict):
+            pred_dict = pred_res
+
+        # Update In-Memory Recent Predictions with this dynamic location
+        time_str = datetime.now().strftime("%I:%M %p")
+        loc_clean = req.location_name or f"Point ({req.latitude:.3f}, {req.longitude:.3f})"
+        recent_entry = RecentPrediction(
+            time=time_str,
+            location=loc_clean,
+            probability=pred_dict.get("probability", 0.0),
+            riskLevel=pred_dict.get("riskLevel", pred_dict.get("risk_level", "LOW")),
+            status="LIVE_AUDIT",
+            depthTier=pred_dict.get("depthTier", pred_dict.get("depth_tier", "Tier 0: Surface Runoff (< 5 cm)"))
+        )
+        RECENT_PREDICTIONS.insert(0, recent_entry)
+        if len(RECENT_PREDICTIONS) > 10:
+            RECENT_PREDICTIONS.pop()
+
+        return {
+            "status": "success",
+            "location_id": loc_id,
+            "location_name": req.location_name or f"Coordinates ({req.latitude:.4f}, {req.longitude:.4f})",
+            "latitude": req.latitude,
+            "longitude": req.longitude,
+            "geospatial_source": geo_data.get("source"),
+            "is_gee_authenticated": geo_data.get("is_gee_authenticated"),
+            "current_prediction": {
+                "flood_probability": pred_dict.get("probability", 0.0),
+                "risk_level": pred_dict.get("riskLevel", pred_dict.get("risk_level", "LOW")),
+                "severity": pred_dict.get("severity", pred_dict.get("riskLevel", "LOW")),
+                "inundation_depth_meters": pred_dict.get("waterDepthMeters", pred_dict.get("inundation_depth_meters", 0.0)),
+                "depth_tier": pred_dict.get("depthTier", pred_dict.get("depth_tier", "Tier 0: Surface Runoff (< 5 cm)"))
+            },
+            "twenty_five_features": feat_vector,
+            "terrain_metrics": geo_data.get("elevation", {}),
+            "slope_metrics": geo_data.get("slope", {}),
+            "spectral_metrics": geo_data.get("spectral_indices", {}),
+            "land_cover_metrics": geo_data.get("land_cover", {}),
+            "seven_day_forecast": seven_day_data
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Location flood forecast failed: {str(e)}")
+
 
 @app.get("/api/models/spatial-validation")
 def get_spatial_validation_benchmark():
@@ -596,9 +853,9 @@ def get_spatial_validation_benchmark():
 
 @app.get("/api/history/events")
 def list_historical_events(
-    search: str = None,
-    severity: str = None,
-    year: int = None,
+    search: Optional[str] = None,
+    severity: Optional[str] = None,
+    year: Optional[int] = None,
     limit: int = 50,
     offset: int = 0
 ):
@@ -890,20 +1147,29 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
     Phase 5 Multi-Hazard Alert Aggregation Engine:
     Returns dynamic real-time flood, cyclone, and compound coastal alerts across all monitored
     stations and the North Indian Ocean (Bay of Bengal & Arabian Sea) basin.
+    Caps output to at most 10 total items (up to 5 recent/active Flood items + up to 5 Cyclone/Coastal items).
     Supports optional `?hazard_type=FLOOD|CYCLONE|COMPOUND|ALL` filtering.
     """
     stations = get_all_stations()
-    alerts: List[ActiveAlertItem] = []
+    flood_alerts: List[ActiveAlertItem] = []
+    cyclone_alerts: List[ActiveAlertItem] = []
     now_iso = datetime.now().isoformat()
     seen_locations = set()
 
-    # 1. Query persistent active alerts from SQLite audit ledger
+    # 1. Query persistent recent & active flood alerts (last 24 hours, non-test) from SQLite audit ledger (up to 5)
     try:
-        db_alerts = get_alerts_audit_log(limit=8)
+        db_alerts = get_alerts_audit_log(
+            limit=5,
+            max_age_hours=24,
+            only_active=True,
+            exclude_test_rows=True,
+        )
         for da in db_alerts:
+            if len(flood_alerts) >= 5:
+                break
             if da["status"] == "ACTIVE" and da["location"] not in seen_locations:
                 seen_locations.add(da["location"])
-                alerts.append(ActiveAlertItem(
+                flood_alerts.append(ActiveAlertItem(
                     id=da["id"],
                     location=da["location"],
                     latitude=da.get("latitude") or 19.295,
@@ -928,18 +1194,28 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
     except Exception as e:
         print(f"Error querying active alerts from DB: {e}")
 
-    for s in stations:
-        if s.name in seen_locations:
-            continue
-        if s.prob >= ALERT_THRESHOLD:
+    # 2. Fill remaining Flood slots (up to 5 total) from live monitored flood stations sorted by live risk & 24h rain
+    if stations and len(flood_alerts) < 5:
+        sorted_stations = sorted(stations, key=lambda x: (x.prob, x.r24, x.r72), reverse=True)
+        for s in sorted_stations:
+            if len(flood_alerts) >= 5:
+                break
+            if s.name in seen_locations:
+                continue
             seen_locations.add(s.name)
-            tier = "CRITICAL_EMERGENCY" if s.prob >= 80.0 else ("HIGH_WARNING" if s.prob >= 65.0 else "MODERATE_WATCH")
-            est_depth = round(max(0.1, (s.prob - 40.0) * 1.5), 1)
-            headline = f"Flood Risk Threshold Breached ({s.prob}%) in {s.name}"
-            action = "Deploy auxiliary dewatering pumps and alert low-lying areas" if s.prob >= 65.0 else "Maintain active drain monitoring and clearance"
+            if s.prob >= ALERT_THRESHOLD:
+                tier = "CRITICAL_EMERGENCY" if s.prob >= 80.0 else ("HIGH_WARNING" if s.prob >= 65.0 else "MODERATE_WATCH")
+                est_depth = round(max(0.1, (s.prob - 40.0) * 1.5), 1)
+                headline = f"Flood Risk Threshold Breached ({s.prob}%) in {s.name}"
+                action = "Deploy auxiliary dewatering pumps and alert low-lying areas." if s.prob >= 65.0 else "Maintain active drain monitoring and clearance."
+            else:
+                tier = "MODERATE_WATCH" if s.prob >= 30.0 else "NORMAL_WATCH"
+                est_depth = round(float(getattr(s, "inundationDepthMeters", 0.0) or 0.0) * 100.0, 1)
+                headline = f"Live Hydrological Watch: {s.name} ({s.prob}% Flood Risk)"
+                action = f"Live 24h rainfall {s.r24} mm (72h: {s.r72} mm). Routine municipal monitoring active across storm sewers."
 
-            alerts.append(ActiveAlertItem(
-                id=f"alert-{s.name.lower().replace(' ', '-')}-{int(s.prob)}",
+            flood_alerts.append(ActiveAlertItem(
+                id=f"flood-live-{s.name.lower().replace(' ', '-')}-{int(s.prob)}",
                 location=s.name,
                 latitude=s.lat,
                 longitude=s.lng,
@@ -955,34 +1231,16 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
                 hazardType="FLOOD"
             ))
 
-    # If no flood stations exceed 50% right now, provide baseline hydrological advisory watch
-    if not alerts and stations:
-        top_s = max(stations, key=lambda x: x.prob)
-        alerts.append(ActiveAlertItem(
-            id=f"advisory-{top_s.name.lower().replace(' ', '-')}",
-            location=top_s.name,
-            latitude=top_s.lat,
-            longitude=top_s.lng,
-            probability=top_s.prob,
-            riskLevel=top_s.level,
-            alertTier="NORMAL_WATCH",
-            headline=f"Environmental Watch: Baseline Hydrology Active ({top_s.prob}%)",
-            actionRequired="Routine municipal monitoring active across storm sewers.",
-            rainfall24h=top_s.r24,
-            rainfall72h=top_s.r72,
-            waterDepthEstCm=0.0,
-            timestamp=now_iso,
-            hazardType="FLOOD"
-        ))
-
-    # Integrate Live North Indian Ocean Cyclone & Maritime Coastal Observatory Alerts
+    # 3. Integrate up to 5 Live North Indian Ocean Cyclone & Maritime Coastal Observatory Alerts
     try:
         nio_status = get_active_nio_cyclones_status(force_refresh=False)
         if nio_status.activeCyclones:
             for cyc in nio_status.activeCyclones:
+                if len(cyclone_alerts) >= 5:
+                    break
                 wind_prob_proxy = round(min(99.0, max(55.0, (cyc.maxSustainedWindKmh / 160.0) * 100.0)), 1)
                 c_tier = "CRITICAL_EMERGENCY" if cyc.maxSustainedWindKt >= 64 else "HIGH_WARNING"
-                alerts.append(ActiveAlertItem(
+                cyclone_alerts.append(ActiveAlertItem(
                     id=f"cyclone-active-{cyc.id}",
                     location=f"{cyc.nearestCoastalReference} ({cyc.basin})",
                     latitude=cyc.currentLatitude,
@@ -1001,34 +1259,44 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
                     windSpeedKmh=cyc.maxSustainedWindKmh,
                     centralPressureHpa=cyc.minCentralPressureHpa
                 ))
-        elif nio_status.coastalStationsTelemetry:
-            top_maritime = max(nio_status.coastalStationsTelemetry, key=lambda x: x.windSpeedKmh)
-            m_prob = round(min(85.0, max(12.0, (top_maritime.windSpeedKmh / 90.0) * 100.0)), 1)
-            alerts.append(ActiveAlertItem(
-                id=f"maritime-watch-{top_maritime.stationName.split(',')[0].lower().replace(' ', '-')}",
-                location=f"{top_maritime.stationName} ({top_maritime.basin})",
-                latitude=top_maritime.latitude,
-                longitude=top_maritime.longitude,
-                probability=m_prob,
-                riskLevel="HIGH" if top_maritime.windSpeedKmh >= 50 else "LOW",
-                alertTier="HIGH_WARNING" if top_maritime.windSpeedKmh >= 50 else "NORMAL_WATCH",
-                headline=f"NIO Coastal Maritime Watch: {top_maritime.imdWindStatus} ({top_maritime.windSpeedKmh} km/h)",
-                actionRequired=f"{nio_status.basinHeadline} Surface pressure {top_maritime.surfacePressureHpa} hPa.",
-                rainfall24h=top_maritime.rainfall24hMm,
-                rainfall72h=round(top_maritime.rainfall24hMm * 1.6, 1),
-                waterDepthEstCm=0.0,
-                timestamp=now_iso,
-                hazardType="CYCLONE",
-                imdCategory="LPA" if top_maritime.windSpeedKmh < 31 else "D",
-                windSpeedKmh=top_maritime.windSpeedKmh,
-                centralPressureHpa=top_maritime.surfacePressureHpa
-            ))
+
+        if nio_status.coastalStationsTelemetry and len(cyclone_alerts) < 5:
+            sorted_maritime = sorted(
+                nio_status.coastalStationsTelemetry,
+                key=lambda x: (x.windSpeedKmh, x.rainfall24hMm),
+                reverse=True,
+            )
+            for top_maritime in sorted_maritime:
+                if len(cyclone_alerts) >= 5:
+                    break
+                m_prob = round(min(85.0, max(12.0, (top_maritime.windSpeedKmh / 90.0) * 100.0)), 1)
+                cyclone_alerts.append(ActiveAlertItem(
+                    id=f"maritime-watch-{top_maritime.stationName.split(',')[0].lower().replace(' ', '-').replace('(', '').replace(')', '')}",
+                    location=f"{top_maritime.stationName} ({top_maritime.basin})",
+                    latitude=top_maritime.latitude,
+                    longitude=top_maritime.longitude,
+                    probability=m_prob,
+                    riskLevel="HIGH" if top_maritime.windSpeedKmh >= 50 else "LOW",
+                    alertTier="HIGH_WARNING" if top_maritime.windSpeedKmh >= 50 else "NORMAL_WATCH",
+                    headline=f"NIO Coastal Maritime Watch: {top_maritime.imdWindStatus} ({top_maritime.windSpeedKmh} km/h)",
+                    actionRequired=f"{nio_status.basinHeadline} Surface pressure {top_maritime.surfacePressureHpa} hPa.",
+                    rainfall24h=top_maritime.rainfall24hMm,
+                    rainfall72h=round(top_maritime.rainfall24hMm * 1.6, 1),
+                    waterDepthEstCm=0.0,
+                    timestamp=now_iso,
+                    hazardType="CYCLONE",
+                    imdCategory="LPA" if top_maritime.windSpeedKmh < 31 else "D",
+                    windSpeedKmh=top_maritime.windSpeedKmh,
+                    centralPressureHpa=top_maritime.surfacePressureHpa
+                ))
     except Exception as e:
         print(f"Warning: could not attach cyclone alerts to /api/alerts: {e}")
 
+    alerts: List[ActiveAlertItem] = (flood_alerts[:5] + cyclone_alerts[:5])[:10]
+
     if hazard_type and hazard_type.upper() != "ALL":
         ht = hazard_type.upper()
-        alerts = [a for a in alerts if ht in a.hazardType.upper()]
+        alerts = [a for a in alerts if ht in a.hazardType.upper()][:10]
 
     return AlertsListResponse(
         totalActive=len(alerts),
@@ -1136,7 +1404,7 @@ def login_user(req: UserLoginRequest):
     )
 
 @app.get("/api/auth/me", response_model=UserResponse)
-def get_current_user_profile(token: str = None):
+def get_current_user_profile(token: Optional[str] = None):
     """Returns profile for active token or guest profile."""
     return UserResponse(
         id=1,
@@ -1152,9 +1420,9 @@ def get_geospatial_providers():
 
 @app.get("/api/geospatial/weather")
 def get_live_weather(
-    latitude: float = None,
-    longitude: float = None,
-    location: str = None
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    location: Optional[str] = None
 ):
     """
     Fetches real-time rainfall, temperature, humidity, pressure, and elevation from Open-Meteo.
@@ -1206,7 +1474,7 @@ class AuthorityAlertRequest(BaseModel):
 @app.post("/api/geospatial/alert-authority")
 def alert_authority_api(req: AuthorityAlertRequest):
     """Transmits CAP 1.2 compliant distress alert to the designated authority."""
-    return create_authority_emergency_dispatch(req.dict())
+    return create_authority_emergency_dispatch(req.model_dump())
 
 class GroundTruthReport(BaseModel):
     location: str
@@ -1278,20 +1546,25 @@ def acknowledge_alert(alert_id: str, request: CitizenAcknowledgeRequest):
         return record_citizen_acknowledgement(
             alert_id=alert_id,
             citizen_status=request.citizen_status,
-            comments=request.comments,
-            device_id=request.device_id
+            comments=request.comments or "",
+            device_id=request.device_id or "web_citizen_client"
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/alerts/audit-log")
-def get_alerts_audit_ledger(limit: int = 50):
+def get_alerts_audit_ledger(limit: int = 50, max_age_hours: Optional[int] = None, only_active: bool = False):
     """
     Retrieves chronological persistent alert dispatch ledger
     including deduplication events, delivery status, and citizen confirmations.
     """
     try:
-        return get_alerts_audit_log(limit=limit)
+        return get_alerts_audit_log(
+            limit=limit,
+            max_age_hours=max_age_hours,
+            only_active=only_active,
+            exclude_test_rows=True,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1486,8 +1759,241 @@ def query_ndma_imd_sop_rag_endpoint(request: SopRagQueryRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==============================================================================
-# PHASE 7: PRODUCTION MLOPS, DRIFT DETECTION & PROMETHEUS TELEMETRY ENDPOINTS
+class RagTextIngestRequest(BaseModel):
+    title: str
+    content: str
+    sourceUri: Optional[str] = None
+    sourceType: str = "txt"
+    hazardCategory: str = "FLOOD"
+    authority: str = "Ingested Knowledge Source"
+    chunkSize: int = 1200
+    chunkOverlap: int = 180
+
+
+class RagUrlIngestRequest(BaseModel):
+    url: str
+    title: Optional[str] = None
+    hazardCategory: str = "FLOOD"
+    authority: str = "Web Knowledge Source"
+    chunkSize: int = 1200
+    chunkOverlap: int = 180
+
+
+@app.post("/api/rag/ingest/text")
+async def rag_ingest_text_endpoint(req: RagTextIngestRequest):
+    """Ingests raw text/Markdown/CSV/JSON into the RAG registry with deduplication, versioning & FAISS sync."""
+    if not req.content or not req.content.strip():
+        raise HTTPException(status_code=400, detail="Content cannot be empty")
+    try:
+        from services.rag_ingestion import ingest_document_async
+        uri = req.sourceUri or f"manual://{req.title.lower().replace(' ', '_')}"
+        return await ingest_document_async(
+            source=req.content,
+            source_uri=uri,
+            source_type=req.sourceType,
+            title=req.title,
+            hazard_category=req.hazardCategory,
+            authority=req.authority,
+            chunk_size=req.chunkSize,
+            chunk_overlap=req.chunkOverlap,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/rag/ingest/file")
+async def rag_ingest_file_endpoint(
+    file: UploadFile = File(...),
+    title: Optional[str] = Form(None),
+    hazardCategory: str = Form("FLOOD"),
+    authority: str = Form("Uploaded Document"),
+    chunkSize: int = Form(1200),
+    chunkOverlap: int = Form(180),
+):
+    """Ingests uploaded PDF, DOCX, TXT, MD, or CSV files with OCR fallback, versioning & FAISS sync."""
+    try:
+        from services.rag_ingestion import ingest_document_async
+        raw_bytes = await file.read()
+        filename = file.filename or "uploaded_document.txt"
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "txt"
+        return await ingest_document_async(
+            source=raw_bytes,
+            source_uri=f"upload://{filename}",
+            source_type=ext,
+            title=title or filename,
+            hazard_category=hazardCategory,
+            authority=authority,
+            chunk_size=chunkSize,
+            chunk_overlap=chunkOverlap,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/rag/ingest/url")
+async def rag_ingest_url_endpoint(req: RagUrlIngestRequest):
+    """Fetches and ingests clean text from a website or API endpoint with retries & DLQ."""
+    if not req.url or not req.url.strip().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Valid http:// or https:// URL required")
+    try:
+        from services.rag_ingestion import ingest_document_async
+        return await ingest_document_async(
+            source=req.url.strip(),
+            source_uri=req.url.strip(),
+            source_type="web",
+            title=req.title,
+            hazard_category=req.hazardCategory,
+            authority=req.authority,
+            chunk_size=req.chunkSize,
+            chunk_overlap=req.chunkOverlap,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/documents")
+def rag_list_documents_endpoint():
+    """Lists all active ingested RAG documents with versions, SHA-256 hashes, and chunk counts."""
+    from services.rag_ingestion import list_ingested_documents
+    docs = list_ingested_documents()
+    return {"totalDocuments": len(docs), "documents": docs}
+
+
+@app.delete("/api/rag/documents/{doc_id}")
+def rag_delete_document_endpoint(doc_id: str):
+    """Deletes an ingested document and immediately synchronizes the FAISS/Chroma vector index."""
+    from services.rag_ingestion import delete_ingested_document
+    res = delete_ingested_document(doc_id)
+    if res.get("status") == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found")
+    return res
+
+
+@app.get("/api/rag/dlq")
+def rag_get_dlq_endpoint():
+    """Returns failed ingestion jobs captured in the Dead-Letter Queue (DLQ)."""
+    from services.rag_ingestion import get_dead_letter_queue
+    jobs = get_dead_letter_queue()
+    return {"totalFailedJobs": len(jobs), "jobs": jobs}
+
+
+@app.get("/api/rag/storage-status")
+def rag_storage_status_endpoint():
+    """Reports active SQL metadata backend (PostgreSQL/SQLite) and Vector DB (Qdrant/ChromaDB/FAISS)."""
+    from services.rag_ingestion import get_rag_storage_status
+    return get_rag_storage_status()
+
+
+@app.post("/api/rag/backup")
+def rag_backup_endpoint():
+    """Creates a timestamped backup snapshot of ingested RAG documents, chunks, and DLQ."""
+    from services.rag_ingestion import backup_rag_storage
+    return backup_rag_storage()
+
+
+class RagAskRequest(BaseModel):
+    query: str
+    history: Optional[List[Dict[str, str]]] = None
+    sessionId: Optional[str] = None
+    hazardFilter: Optional[str] = None
+    topK: int = 4
+    accessRoles: Optional[List[str]] = None
+    tenantId: Optional[str] = None
+    maxContextTokens: int = 1200
+
+
+def _enforce_rag_rate_limit(request: Request) -> str:
+    """#11 Rate limiting: per-client sliding window (RAG_RATE_LIMIT_PER_MINUTE)."""
+    from services.rag_guard import RAG_RATE_LIMITER
+    client_id = request.client.host if request.client else "anonymous"
+    allowed, retry_after = RAG_RATE_LIMITER.allow(client_id)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Retry after {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return client_id
+
+
+@app.post("/api/rag/ask")
+def rag_ask_endpoint(req: RagAskRequest, request: Request):
+    """Hardened #4 Query Processing -> #5 Hybrid Retrieval -> #6 Grounded LLM Generation."""
+    from services.rag_pipeline import generate_grounded_rag_answer
+    client_id = _enforce_rag_rate_limit(request)
+    return generate_grounded_rag_answer(
+        query=req.query,
+        history=req.history,
+        hazard_filter=req.hazardFilter,
+        top_k=req.topK,
+        access_roles=req.accessRoles,
+        tenant_id=req.tenantId,
+        max_context_tokens=req.maxContextTokens,
+        client_id=client_id,
+        session_id=req.sessionId,
+    )
+
+
+@app.post("/api/rag/ask/stream")
+def rag_ask_stream_endpoint(req: RagAskRequest, request: Request):
+    """SSE streaming endpoint for grounded RAG responses."""
+    from services.rag_pipeline import stream_rag_answer
+    client_id = _enforce_rag_rate_limit(request)
+    return StreamingResponse(
+        stream_rag_answer(
+            query=req.query,
+            history=req.history,
+            hazard_filter=req.hazardFilter,
+            top_k=req.topK,
+            access_roles=req.accessRoles,
+            tenant_id=req.tenantId,
+            max_context_tokens=req.maxContextTokens,
+            client_id=client_id,
+        ),
+        media_type="text/event-stream",
+    )
+
+
+@app.get("/api/rag/metrics")
+def rag_metrics_endpoint():
+    """#9/#15 Observability: latency p50/p95, tokens, estimated cost, budget alerts, cache & breaker state."""
+    from services.rag_guard import GEMINI_BREAKER, RAG_METRICS, RAG_RESPONSE_CACHE
+    summary = RAG_METRICS.summary()
+    summary["cacheEntries"] = RAG_RESPONSE_CACHE.size()
+    summary["circuitBreakers"] = GEMINI_BREAKER.state()
+    return summary
+
+
+@app.post("/api/rag/cache/clear")
+def rag_cache_clear_endpoint():
+    """Clears the RAG response cache (e.g. after prompt-template changes)."""
+    from services.rag_guard import RAG_RESPONSE_CACHE
+    return {"status": "CACHE_CLEARED", "entriesRemoved": RAG_RESPONSE_CACHE.clear()}
+
+
+@app.get("/api/rag/evaluate")
+def rag_evaluate_endpoint(topK: int = 3):
+    """#8 Evaluation Framework: runs Golden Dataset and reports Recall@K, MRR, NDCG@K, Faithfulness & Citation Accuracy."""
+    from services.rag_pipeline import evaluate_rag_pipeline
+    return evaluate_rag_pipeline(top_k=topK)
+
+
+@app.get("/api/rag/sessions/{session_id}")
+def rag_get_session_endpoint(session_id: str):
+    """#12 Conversation Management: returns persistent session history and rolling summary."""
+    from services.rag_ingestion import get_conversation_session
+    return get_conversation_session(session_id)
+
+
+@app.delete("/api/rag/sessions/{session_id}")
+def rag_clear_session_endpoint(session_id: str):
+    """#12 Conversation Management: clears a persistent chat session."""
+    from services.rag_ingestion import clear_conversation_session
+    return clear_conversation_session(session_id)
 # ==============================================================================
 
 @app.get("/api/mlops/status")

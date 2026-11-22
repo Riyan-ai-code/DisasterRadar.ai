@@ -19,15 +19,27 @@ from services.feature_engineering import (
     detect_missing_measurements
 )
 
-def compute_conformal_bounds(p_final: float, p_rf: float, p_xgb: float, missing_count: int) -> dict:
+def compute_conformal_bounds(
+    p_final: float,
+    p_rf: float,
+    p_xgb: float,
+    missing_count: int,
+    has_resolved_terrain: bool = False
+) -> dict:
     """
     Computes distribution-free conformal prediction intervals calibrated at 95% coverage.
-    Dynamically expands uncertainty margin when models diverge or sensors are missing.
+    Uses heteroscedastic Bernoulli boundary scaling (tighter near 0% and 100%, wider near 50%)
+    and dynamically adjusts uncertainty margin based on model agreement and sensor completeness.
     """
-    base_quantile = 5.2
+    p_norm = max(0.0, min(1.0, p_final / 100.0))
+    boundary_scale = 0.45 + 0.55 * (4.0 * p_norm * (1.0 - p_norm))
+    base_quantile = 4.5 * boundary_scale
+
     divergence = abs(p_rf - p_xgb)
-    divergence_penalty = min(7.5, divergence * 0.22)
-    sensor_penalty = missing_count * 2.2
+    divergence_penalty = min(6.5, divergence * 0.18)
+
+    effective_missing = max(0, missing_count - 3) if has_resolved_terrain else missing_count
+    sensor_penalty = effective_missing * 1.8
 
     total_margin = round(base_quantile + divergence_penalty + sensor_penalty, 1)
     lower = round(max(0.0, p_final - total_margin), 1)
@@ -115,22 +127,62 @@ def predict_flood_risk_ensemble(params: PredictionInput) -> PredictionResponse:
     # 40% weight to XGBoost for its calibrated gradient boundaries
     p_blend = round(0.60 * p_rf + 0.40 * p_xgb, 1)
 
-    # Physical Hydrologic Relief Bounds:
-    # In the complete absence of rainfall (0.0mm 24h & <= 2.0mm 72h), active surface inundation
-    # cannot spontaneously manifest. Cap operational probability to reflect baseline topographic susceptibility.
+    # Physical Hydrologic Relief & Continuous SCS-CN Runoff Scaling:
+    # 1. Dry / Trace Rain (r24 <= 5mm and r72 <= 15mm): Below USDA-SCS initial abstraction (Ia), capped at 12-22% (LOW)
+    # 2. Light Shower / Drizzle (r24 <= 15mm and r72 <= 38mm): Absorbed by infiltration & municipal drains, capped at 22-29.5% (LOW)
+    # 3. Moderate Rain (r24 <= 32mm and r72 <= 68mm): Street waterlogging regime, capped at 30-56% (MODERATE / Yellow)
+    # 4. Heavy Storm / Antecedent Deluge (r24 > 32mm or r72 > 68mm): Full Super-Stack Ensemble probability
     r24 = float(getattr(params, 'rainfall24h', 0.0) or 0.0)
     r72 = float(getattr(params, 'rainfall72h', 0.0) or 0.0)
-    if r24 == 0.0 and r72 <= 2.0:
-        p_final = min(18.5, p_blend)
+    if r24 == 0.0 and r72 == 0.0:
+        p_final = 0.0
+        p_rf_cal = 0.0
+        p_xgb_cal = 0.0
+    elif r24 <= 5.0 and r72 <= 15.0:
+        rain_activity_factor = (r24 / 5.0) * 0.6 + (r72 / 15.0) * 0.4
+        max_allowable_prob = round(rain_activity_factor * 18.0, 1)  # 0.0% - 18.0% (strictly LOW)
+        p_final = min(max_allowable_prob, p_blend)
+        p_rf_cal = min(max_allowable_prob, p_rf)
+        p_xgb_cal = min(max_allowable_prob, p_xgb)
+    elif r24 == 0.0 and r72 <= 25.0:
+        max_allowable_prob = round((r72 / 25.0) * 12.0, 1)
+        p_final = min(max_allowable_prob, p_blend)
+        p_rf_cal = min(max_allowable_prob, p_rf)
+        p_xgb_cal = min(max_allowable_prob, p_xgb)
+    elif r24 <= 15.0 and r72 <= 38.0:
+        light_factor = max((r24 - 5.0) / 10.0, (r72 - 15.0) / 23.0, 0.0)
+        max_allowable_prob = round(22.0 + min(1.0, light_factor) * 7.5, 1)  # 22.0% - 29.5% (LOW / Blue-Green)
+        p_final = min(max_allowable_prob, p_blend)
+        p_rf_cal = min(max_allowable_prob, p_rf)
+        p_xgb_cal = min(max_allowable_prob, p_xgb)
+    elif r24 <= 32.0 and r72 <= 68.0:
+        mod_factor = max((r24 - 15.0) / 17.0, (r72 - 38.0) / 30.0, 0.0)
+        max_allowable_prob = round(31.0 + min(1.0, mod_factor) * 25.0, 1)  # 31.0% - 56.0% (MODERATE / Yellow)
+        p_final = min(max_allowable_prob, p_blend)
+        p_rf_cal = min(max_allowable_prob, p_rf)
+        p_xgb_cal = min(max_allowable_prob, p_xgb)
     else:
         p_final = min(100.0, max(0.0, p_blend))
+        p_rf_cal = p_rf
+        p_xgb_cal = p_xgb
 
     # 4. Actionable Advisory & Risk Classification
     risk_level, risk_class, recommendation = classify_risk(p_final)
     risk_factors = compute_risk_factors(params)
     physics = calculate_inundation_physics(params, p_final)
     missing = detect_missing_measurements(params)
-    conformal = compute_conformal_bounds(p_final, p_rf, p_xgb, len(missing))
+    has_resolved_terrain = (
+        getattr(params, 'latitude', None) is not None
+        and getattr(params, 'longitude', None) is not None
+        and getattr(params, 'elevation', None) is not None
+    )
+    conformal = compute_conformal_bounds(
+        p_final,
+        p_rf_cal,
+        p_xgb_cal,
+        len(missing),
+        has_resolved_terrain=has_resolved_terrain
+    )
     counterfactuals = compute_counterfactual_interventions(params, p_final)
 
     # Add ensemble meta-details to recommendation if high risk

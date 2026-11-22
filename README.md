@@ -115,40 +115,45 @@ The React Command Operating Center features a **user-resizable (`76px–420px`) 
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                         LIVE SATELLITE, METEOROLOGICAL & CITIZEN DATA                     │
+│                   LIVE SATELLITE, METEOROLOGICAL, CITIZEN & DOCUMENT DATA                 │
 │  • MODIS Terra/Aqua & Copernicus DEM (1,048,575 training records, 15 features)            │
 │  • Open-Meteo Live Weather & Maritime Network  • RainViewer 500m Doppler Weather Radar    │
 │  • GDACS / WMO / IMD RSMC & NOAA IBTrACS Cyclone Bulletins  • OpenStreetMap Nominatim     │
+│  • Multi-Source RAG Ingestion: PDF (flood.pdf, Maritime Cyclone SOP), DOCX, CSV, TXT, Web │
 └─────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                               │
                                               ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                     MULTI-HAZARD ML, DL, CYCLONE, NLP & RAG ENGINES                       │
+│                     MULTI-HAZARD ML, DL, CYCLONE, NLP & 16-MODULE RAG                     │
 │  ┌──────────────────────────────┐  ┌──────────────────────────────┐  ┌──────────────────┐ │
-│  │  HYDROLOGICAL FLOOD MODELS   │  │   CYCLONE & COASTAL MODELS   │  │ NLP, RAG & GENAI │ │
-│  │ • Super-Stack (60% RF+40%XGB)│  │ • IMD 3-Min Wind Scale Engine│  │ • SOS Distress   │ │
-│  │   ROC-AUC: 0.9820 | Acc:93.8%│  │ • XGBoost-SHIPS Rapid        │  │   Classifier+NER │ │
-│  │ • Native XGBoost (349 trees) │  │   Intensification (RI) Model │  │ • Hybrid TF-IDF +│ │
-│  │   ROC-AUC: 0.9676 | Acc:91.5%│  │ • Holland (1980) Vortex Wind │  │   BM25 SOP RAG   │ │
-│  │ • Native JSON Random Forest  │  │   & Rainband Decay Envelope  │  │ • Gemini 1.5     │ │
-│  │ • PyTorch FloodNet Residual  │  │ • Compound Cyclone-to-Flood  │  │   Flash +        │ │
-│  │ • TreeSHAP Attribution Engine│  │   Super-Stack Bridge         │  │   HydroNet 2.0   │ │
-│  └──────────────────────────────┘  └──────────────────────────────┘  └──────────────────┘ │
+│  │  HYDROLOGICAL FLOOD MODELS   │  │   CYCLONE & COASTAL MODELS   │  │ PRODUCTION RAG   │ │
+│  │ • Super-Stack (60% RF+40%XGB)│  │ • IMD 3-Min Wind Scale Engine│  │ • Qdrant Cloud + │ │
+│  │   ROC-AUC: 0.9820 | Acc:93.8%│  │ • XGBoost-SHIPS Rapid        │  │   PostgreSQL 16  │ │
+│  │ • Native XGBoost (349 trees) │  │   Intensification (RI) Model │  │ • FAISS / SQLite │ │
+│  │   ROC-AUC: 0.9676 | Acc:91.5%│  │ • Holland (1980) Vortex Wind │  │   Local Fallback │ │
+│  │ • Native JSON Random Forest  │  │   & Rainband Decay Envelope  │  │ • Hybrid Vector +│ │
+│  │ • PyTorch FloodNet Residual  │  │ • Compound Cyclone-to-Flood  │  │   Okapi BM25+RRF │ │
+│  │ • TreeSHAP Attribution Engine│  │   Super-Stack Bridge         │  │ • CRAG + Reranker│ │
+│  └──────────────────────────────┘  └──────────────────────────────┘  │ • Gemini 3.5     │ │
+│                                                                      │   Flash-Lite +   │ │
+│                                                                      │   PII/Inj. Guard │ │
+│                                                                      └──────────────────┘ │
 └─────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                               │
                                               ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                    FASTAPI ASYNC BACKEND + SQLITE WAL + PHASE 7 MLOPS                     │
+│             FASTAPI ASYNC BACKEND + POSTGRESQL / QDRANT / SQLITE + PHASE 7 MLOPS          │
 │  • /api/predict  • /api/cyclone/*  • /api/nlp/*  • /api/rag/*  • /api/geospatial/*        │
-│  • /api/mlops/drift-check (15-Feature PSI & KS)  • /api/mlops/retrain (Auto-Calibration)  │
-│  • /api/metrics/prometheus (Prometheus 0.0.4 Exporter)  • SQLite Audit & Telemetry Store  │
+│  • /api/rag/ingest/* (Dedup, Versioning, DLQ)  • /api/rag/ask & /stream (CRAG, Sessions)  │
+│  • /api/rag/evaluate (Recall@K, MRR, NDCG)     • /api/rag/metrics (p50/p95, Cache, Cost)  │
+│  • /api/mlops/drift-check (15-Feature PSI & KS)  • /api/metrics/prometheus (OpenMetrics)  │
 └─────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                               │
                                               ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
 │              REACT 18 + VITE FRONTEND COMMAND CENTER & DOCKER / GRAFANA STACK             │
 │  • 10 Interactive Operational Views  • Resizable Sidebar  • Leaflet & 3D Globe GIS        │
-│  • Docker Multi-Stage Container (`Dockerfile`) + Prometheus (`:9090`) + Grafana (`:3000`) │
+│  • Docker Compose: Backend (:8000) + Postgres (:5432) + Qdrant (:6333) + Prom + Grafana   │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 ```
@@ -401,8 +406,13 @@ tests/test_random_forest.py::test_random_forest_inference_execution PASSED      
 | `POST` | `/api/cyclone/compound-flood-risk` | Cyclone (P5) | Validated Cyclone-to-Flood Super-Stack compound risk bridge |
 | `POST` | `/api/nlp/sos-analyze` | NLP (P6) | Classify SOS distress post, extract NER locations/depths/groups, and score urgency (`0–100`) |
 | `GET` | `/api/nlp/sos-feed` | NLP (P6) | Live prioritized SOS / Distress Triage Dispatch Queue (`CRITICAL_P1` first) |
-| `POST` | `/api/rag/sop-query` | GenAI RAG (P6) | Hybrid TF-IDF + BM25 search over official NDMA/IMD/INCOIS/NDRF SOPs + briefing synthesis |
-| `POST` | `/api/assistant/chat` | GenAI Copilot | Conversational FloodRisk Copilot powered by Google Gemini 1.5 Flash + HydroNet 2.0 fallback |
+| `POST` | `/api/rag/sop-query` | GenAI RAG (P6) | Hybrid Qdrant/FAISS + Okapi BM25 + RRF + Reranker search over 547 indexed SOP chunks |
+| `POST` | `/api/rag/ingest/{text,file,url}` | RAG Ingestion | Multi-source ingestion (PDF, DOCX, CSV, TXT, Web) with SHA-256 dedup, versioning & DLQ |
+| `POST` | `/api/rag/ask` & `/ask/stream` | RAG Pipeline | Hardened #4 Query Rewriting → #5 Hybrid RRF → #7 CRAG → #6 Grounded Gemini + SSE streaming |
+| `GET` | `/api/rag/evaluate` | RAG Eval | Automated Golden Dataset evaluation (`Recall@K`, `Precision@K`, `MRR`, `NDCG@K`, `Faithfulness`) |
+| `GET` | `/api/rag/metrics` | RAG Ops | Live `p50`/`p95` retrieval & LLM latency, cache hit rate, token/cost tracking & circuit breakers |
+| `GET` | `/api/rag/storage-status` | RAG Storage | Active PostgreSQL/SQLite metadata backend and Qdrant Cloud/ChromaDB/FAISS vector DB status |
+| `POST` | `/api/assistant/chat` | GenAI Copilot | Conversational FloodGuard AI powered by Google Gemini 3.5 Flash-Lite + Multi-Source RAG |
 | `GET` | `/api/mlops/status` | MLOps (P7) | Active production model registry, ensemble weights, latency quantiles, and drift summary |
 | `POST` | `/api/mlops/drift-check` | MLOps (P7) | Evaluate 15-feature PSI & Kolmogorov-Smirnov covariate drift (supports regime-shift simulation) |
 | `POST` | `/api/mlops/retrain` | MLOps (P7) | Trigger automated continuous learning, ensemble weight calibration, and version promotion |
@@ -434,9 +444,12 @@ DisasterRadar.ai/
 │       ├── ensemble_predictor.py      # Calibrated Super-Stack (60% RF + 40% XGBoost) engine
 │       ├── predictor.py               # Native XGBoost inference & TreeSHAP attribution
 │       ├── cyclone_service.py         # NIO Cyclone tracker, XGB-SHIPS RI, 28-district exposure & bridge
-│       ├── nlp_rag_engine.py          # NLP SOS classifier, Gazetteer NER & Hybrid TF-IDF/BM25 SOP RAG
+│       ├── nlp_rag_engine.py          # NLP SOS classifier, Gazetteer NER & Hybrid Qdrant/FAISS + BM25 + RRF RAG
+│       ├── rag_ingestion.py           # Multi-source connectors (PDF/DOCX/CSV/Web), chunking, versioning, DLQ & sessions
+│       ├── rag_pipeline.py            # Query rewriting, CRAG, Grounded Gemini 3.5 Flash-Lite generation & Evaluation
+│       ├── rag_guard.py               # Prompt-injection guard, PII redaction, TTL cache, rate limiter & p50/p95 metrics
 │       ├── mlops_engine.py            # 15-feature PSI/KS drift detector, continuous retraining & Prometheus
-│       ├── gemini_assistant.py        # Google Gemini 1.5 Flash + HydroNet 2.0 Copilot engine
+│       ├── gemini_assistant.py        # Google Gemini 3.5 Flash-Lite + Multi-Source RAG Copilot engine
 │       ├── geospatial.py              # Live Open-Meteo, Nominatim OSM shelters, Doppler radar & CAP 1.2
 │       ├── database.py                # SQLite WAL persistence (predictions, cyclone archive, citizen reports)
 │       ├── stations.py                # Real-time hydrological & weather station telemetry

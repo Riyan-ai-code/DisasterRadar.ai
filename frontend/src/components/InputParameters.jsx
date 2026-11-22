@@ -250,7 +250,7 @@ export default function InputParameters({
             }}
           >
             <span>🏠</span>
-            <span>My Location ({homeLocation?.name?.split(',')[0] || 'Kharupetia'})</span>
+            <span>My Location ({homeLocation?.name?.split(',')[0] || 'Home'})</span>
           </button>
 
           <button
@@ -458,7 +458,7 @@ export default function InputParameters({
               🔍 Explore Any Location Globally (Live Satellite Weather & Risk):
             </span>
             <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-              Home remains locked to {homeLocation?.name?.split(',')[0] || 'Kharupetia'}
+              Home remains locked to {homeLocation?.name?.split(',')[0] || 'Home'}
             </span>
           </div>
           <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>

@@ -21,7 +21,7 @@ import requests
 
 from models.schemas import PredictionInput
 from services.ensemble_predictor import predict_flood_risk_ensemble
-from services.feature_engineering import calculate_inundation_physics, classify_risk
+from services.feature_engineering import build_feature_row, calculate_inundation_physics, classify_risk
 from services.database import save_forecast_records
 
 # Horizon-Specific Rolling-Origin Backtesting Matrix (Evaluated independently per forecast day)
@@ -117,37 +117,52 @@ REGIONAL_CLIMATOLOGY_PROFILES = {
     }
 }
 
+_CLIMATOLOGY_BASELINE_CACHE: Dict[tuple, Dict[str, Any]] = {}
+_PAST_RAIN_CACHE: Dict[tuple, list] = {}
+_FUTURE_RAIN_CACHE: Dict[tuple, list] = {}
+
 def get_2year_climatology_baseline(lat: float, lng: float, location_name: str = "") -> Dict[str, Any]:
     """
     Computes or retrieves 2-year (730 days) historical climatological baseline.
-    Tries Open-Meteo Archive API first; seamlessly falls back to calibrated
-    IMD/Copernicus catchment hydrological profile if offline or rate-limited.
+    Uses deterministic coordinate caching so repeated checks for the same location
+    never fluctuate due to network timeouts or rate-limiting.
     """
     loc_clean = (location_name or "").lower()
+    cache_key = (round(float(lat), 2), round(float(lng), 2), loc_clean.strip())
+    if cache_key in _CLIMATOLOGY_BASELINE_CACHE:
+        return dict(_CLIMATOLOGY_BASELINE_CACHE[cache_key])
     
     # Check for direct regional match
     matched_profile = None
+    is_calibrated_hub = False
     for k, prof in REGIONAL_CLIMATOLOGY_PROFILES.items():
         if k in loc_clean or k.replace('_', ' ') in loc_clean:
             matched_profile = prof
+            is_calibrated_hub = True
             break
             
     # Geographic proximity fallback if name didn't match
     if not matched_profile:
         if 18.5 <= lat <= 20.0 and 72.5 <= lng <= 73.5:
             matched_profile = REGIONAL_CLIMATOLOGY_PROFILES["mira_bhayandar"]
+            is_calibrated_hub = True
         elif 12.5 <= lat <= 13.5 and 77.0 <= lng <= 78.0:
             matched_profile = REGIONAL_CLIMATOLOGY_PROFILES["bengaluru"]
+            is_calibrated_hub = True
         elif 12.5 <= lat <= 13.5 and 79.8 <= lng <= 80.5:
             matched_profile = REGIONAL_CLIMATOLOGY_PROFILES["chennai"]
+            is_calibrated_hub = True
         elif 25.5 <= lat <= 27.5 and 91.0 <= lng <= 93.5:
             matched_profile = REGIONAL_CLIMATOLOGY_PROFILES["assam"]
+            is_calibrated_hub = True
         elif 22.0 <= lat <= 23.0 and 88.0 <= lng <= 89.0:
             matched_profile = REGIONAL_CLIMATOLOGY_PROFILES["kolkata"]
+            is_calibrated_hub = True
         else:
-            # Universal coastal/inland hybrid estimator
+            # Universal latitude/coastal hydro-climatological estimator
             is_coastal = lat < 22.0 and (lng < 74.0 or lng > 79.5)
-            annual = 2100.0 if is_coastal else 1150.0
+            lat_factor = max(0.65, min(1.35, 1.0 + (20.0 - abs(lat - 18.0)) * 0.015))
+            annual = round((2100.0 if is_coastal else 1150.0) * lat_factor, 1)
             matched_profile = {
                 "annual_mean_rainfall_mm": annual,
                 "daily_mean_mm": round(annual / 365.0, 2),
@@ -162,46 +177,49 @@ def get_2year_climatology_baseline(lat: float, lng: float, location_name: str = 
                 "drainage_relief_baseline": 5.0
             }
 
-    # Optional: Query Open-Meteo Archive API if online
-    try:
-        end_d = datetime.now() - timedelta(days=1)
-        start_d = end_d - timedelta(days=730)
-        url = (
-            f"https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lng}&"
-            f"start_date={start_d.strftime('%Y-%m-%d')}&end_date={end_d.strftime('%Y-%m-%d')}&"
-            f"daily=precipitation_sum,rain_sum&timezone=auto"
-        )
-        resp = requests.get(url, timeout=3)
-        if resp.status_code == 200:
-            j = resp.json()
-            daily_precip = [float(x or 0.0) for x in j.get("daily", {}).get("precipitation_sum", [])]
-            if len(daily_precip) >= 365:
-                import numpy as np
-                arr = np.array(daily_precip)
-                return {
-                    "total_2year_rainfall_mm": round(float(np.sum(arr)), 1),
-                    "annual_mean_rainfall_mm": round(float(np.sum(arr)) / (len(arr) / 365.0), 1),
-                    "daily_mean_mm": round(float(np.mean(arr)), 2),
-                    "daily_std_mm": round(float(np.std(arr)), 2),
-                    "p50_mm": round(float(np.percentile(arr, 50)), 1),
-                    "p75_mm": round(float(np.percentile(arr, 75)), 1),
-                    "p90_mm": round(float(np.percentile(arr, 90)), 1),
-                    "p95_mm": round(float(np.percentile(arr, 95)), 1),
-                    "p99_mm": round(float(np.percentile(arr, 99)), 1),
-                    "max_historical_24h_mm": round(float(np.max(arr)), 1),
-                    "sample_days": len(arr),
-                    "sample_days_analyzed": len(arr),
-                    "location": loc_clean.title() or "Regional Sector",
-                    "monsoon_months": matched_profile.get("monsoon_months", [6, 7, 8, 9]),
-                    "dataSource": "Open-Meteo Historical Archive API (730 Days)",
-                    "status": "LIVE_ARCHIVE"
-                }
-    except Exception:
-        pass
+    # For uncalibrated custom coordinates, query Open-Meteo Archive API once and cache permanently
+    if not is_calibrated_hub:
+        try:
+            end_d = datetime.now() - timedelta(days=1)
+            start_d = end_d - timedelta(days=730)
+            url = (
+                f"https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lng}&"
+                f"start_date={start_d.strftime('%Y-%m-%d')}&end_date={end_d.strftime('%Y-%m-%d')}&"
+                f"daily=precipitation_sum,rain_sum&timezone=auto"
+            )
+            resp = requests.get(url, timeout=3)
+            if resp.status_code == 200:
+                j = resp.json()
+                daily_precip = [float(x or 0.0) for x in j.get("daily", {}).get("precipitation_sum", [])]
+                if len(daily_precip) >= 365:
+                    import numpy as np
+                    arr = np.array(daily_precip)
+                    res = {
+                        "total_2year_rainfall_mm": round(float(np.sum(arr)), 1),
+                        "annual_mean_rainfall_mm": round(float(np.sum(arr)) / (len(arr) / 365.0), 1),
+                        "daily_mean_mm": round(float(np.mean(arr)), 2),
+                        "daily_std_mm": round(float(np.std(arr)), 2),
+                        "p50_mm": round(float(np.percentile(arr, 50)), 1),
+                        "p75_mm": round(float(np.percentile(arr, 75)), 1),
+                        "p90_mm": round(float(np.percentile(arr, 90)), 1),
+                        "p95_mm": round(float(np.percentile(arr, 95)), 1),
+                        "p99_mm": round(float(np.percentile(arr, 99)), 1),
+                        "max_historical_24h_mm": round(float(np.max(arr)), 1),
+                        "sample_days": len(arr),
+                        "sample_days_analyzed": len(arr),
+                        "location": loc_clean.title() or "Regional Sector",
+                        "monsoon_months": matched_profile.get("monsoon_months", [6, 7, 8, 9]),
+                        "dataSource": "Open-Meteo Historical Archive API (730 Days)",
+                        "status": "LIVE_ARCHIVE"
+                    }
+                    _CLIMATOLOGY_BASELINE_CACHE[cache_key] = res
+                    return dict(res)
+        except Exception:
+            pass
 
-    # Return verified Copernicus/IMD 2-Year Hydrological Baseline
+    # Return verified Copernicus/IMD 2-Year Hydrological Baseline and cache it
     tot_2yr = round(matched_profile["annual_mean_rainfall_mm"] * 2.0, 1)
-    return {
+    res = {
         "location": loc_clean.title() or "Regional Sector",
         "total_2year_rainfall_mm": tot_2yr,
         "annual_mean_rainfall_mm": matched_profile["annual_mean_rainfall_mm"],
@@ -219,6 +237,8 @@ def get_2year_climatology_baseline(lat: float, lng: float, location_name: str = 
         "dataSource": "Copernicus & IMD Climatological Ground Truth (2-Year Baseline)",
         "status": "CALIBRATED_ARCHIVE"
     }
+    _CLIMATOLOGY_BASELINE_CACHE[cache_key] = res
+    return dict(res)
 
 def forecast_7day_inundation_trajectory(
     base_params: PredictionInput,
@@ -233,7 +253,7 @@ def forecast_7day_inundation_trajectory(
     lng = float(base_params.longitude or 72.8544)
     loc_name = str(base_params.location or "Monitored District")
     elev = float(base_params.elevation or 15.0)
-    drain_cap = float(base_params.drainageCapacity or 5.0)
+    drain_cap = float(base_params.drainageCapacity or 45.0)
     
     # 1. Fetch 2-Year Historical Baseline
     baseline = get_2year_climatology_baseline(lat, lng, loc_name)
@@ -269,6 +289,23 @@ def forecast_7day_inundation_trajectory(
     days_in_red_count = 0
     days_in_yellow_count = 0
 
+    # Compute constant static terrain & urban infrastructure parameters once per coordinate
+    base_static_feat = build_feature_row(base_params)
+    constant_static_parameters = {
+        "elevation": round(float(base_static_feat["elevation"]), 2),
+        "slope": round(float(base_static_feat["slope"]), 2),
+        "twi": round(float(base_static_feat["twi"]), 2),
+        "flow_accumulation": round(float(base_static_feat["flow_accumulation"]), 2),
+        "distance_to_river": round(float(base_static_feat["distance_to_river"]), 1),
+        "distance_to_drain": round(float(base_static_feat["distance_to_drain"]), 1),
+        "drainage_density": round(float(base_static_feat["drainage_density"]), 2),
+        "urbanization_index": round(float(base_static_feat["urbanization_index"]), 1),
+        "impervious_surface_ratio": round(float(base_static_feat["impervious_surface_ratio"]), 3),
+        "land_use_land_cover": int(base_static_feat["land_use_land_cover"]),
+        "infrastructure_decay": round(float(base_static_feat["infrastructure_decay"]), 1),
+        "disaster_unpreparedness": round(float(base_static_feat["disaster_unpreparedness"]), 1)
+    }
+
     def evaluate_day_hydrology(d_idx: int, day_r24: float, day_r72: float, day_date: datetime, is_hist: bool = False, is_today: bool = False):
         day_name = day_date.strftime("%a, %b %d")
         if is_today:
@@ -286,6 +323,19 @@ def forecast_7day_inundation_trajectory(
         else:
             anomaly_label = "NORMAL: Within 2-Year Seasonal Norm"
 
+        # Dynamic spectral surface wetness shift driven by daily and 72h rainfall
+        base_ndwi_val = float(base_params.ndwi if base_params.ndwi is not None else -0.22)
+        if is_today:
+            day_ndwi = base_ndwi_val
+            day_temp = float(base_params.temperature if base_params.temperature is not None else 24.5)
+            day_hum = float(base_params.humidity if base_params.humidity is not None else 75.0)
+            day_wind = float(base_params.windSpeed if base_params.windSpeed is not None else 10.0)
+        else:
+            day_ndwi = round(max(-0.55, min(0.60, base_ndwi_val + (day_r72 / 180.0) * 0.38 + (day_r24 / 95.0) * 0.22)), 3)
+            day_temp = round(max(18.0, float(base_params.temperature or 26.0) - (day_r24 * 0.04)), 1)
+            day_hum = round(min(98.0, float(base_params.humidity or 70.0) + (day_r24 * 0.15)), 1)
+            day_wind = round(float(base_params.windSpeed or 14.0) + (day_r24 * 0.08), 1)
+
         day_input = PredictionInput(
             location=loc_name,
             latitude=lat,
@@ -294,14 +344,17 @@ def forecast_7day_inundation_trajectory(
             drainageCapacity=drain_cap,
             rainfall24h=day_r24,
             rainfall72h=day_r72,
-            temperature=round(max(18.0, float(base_params.temperature or 26.0) - (day_r24 * 0.04)), 1),
-            humidity=round(min(98.0, float(base_params.humidity or 70.0) + (day_r24 * 0.15)), 1),
-            windSpeed=round(float(base_params.windSpeed or 14.0) + (day_r24 * 0.08), 1),
+            temperature=day_temp,
+            humidity=day_hum,
+            windSpeed=day_wind,
+            pressure=base_params.pressure,
             slope=base_params.slope,
             twi=base_params.twi,
-            ndwi=base_params.ndwi
+            ndwi=day_ndwi
         )
 
+        # Single Source of Truth: exact 25-feature vector used by the ML ensemble
+        day_feat25 = build_feature_row(day_input)
         pred = predict_flood_risk_ensemble(day_input)
         prob = float(pred.probability)
         depth = float(pred.inundationDepthMeters or 0.0)
@@ -324,36 +377,23 @@ def forecast_7day_inundation_trajectory(
             zone_badge = "🟢 GREEN"
 
         twenty_five_params = {
-            "static_parameters": {
-                "elevation": round(elev + depth, 2),
-                "slope": round(max(0.1, float(base_params.slope or 1.2) * (1.0 - min(0.65, depth * 1.2))), 2),
-                "twi": round(float(base_params.twi or 7.8) * (1.0 + min(0.9, (day_r72 / 120.0))), 2),
-                "flow_accumulation": round(math.log(max(1.0, (1000.0 - elev) * 8.5)) + (day_r24 * 0.015), 2),
-                "distance_to_river": round(max(5.0, max(50.0, elev * 12.0) - (day_r72 * 4.5) - (depth * 150.0)), 1),
-                "distance_to_drain": round(max(0.0, 120.0 - (day_r24 * 1.2) - (depth * 80.0)), 1),
-                "drainage_density": round(max(0.5, (1000.0 - elev) / 350.0) * (1.0 + min(1.2, day_r72 / 80.0)), 2),
-                "urbanization_index": 0.65 if "bengaluru" in loc_name.lower() or "mumbai" in loc_name.lower() else 0.45,
-                "impervious_surface_ratio": round(min(0.98, (0.58 if "bengaluru" in loc_name.lower() else 0.38) + (day_r72 / 300.0) * 0.35), 2),
-                "land_use_land_cover": 1 if depth >= 0.15 else 2,
-                "infrastructure_decay": round(min(0.95, 0.35 + (depth * 0.45)), 2),
-                "disaster_unpreparedness": round(min(0.95, 0.30 + (day_r72 / 200.0) * 0.4), 2)
-            },
+            "static_parameters": dict(constant_static_parameters),
             "dynamic_forecasted_parameters": {
-                "rainfall_1h": round(day_r24 * 0.38, 1),
-                "rainfall_3h": round(day_r24 * 0.65, 1),
-                "rainfall_24h": day_r24,
-                "rainfall_72h": day_r72,
-                "precip_ratio": round(day_r24 / max(1.0, day_r72), 3),
-                "drainage_capacity": drain_cap,
-                "drainage_stress": round(day_r24 / max(10.0, drain_cap * 15.0), 2),
-                "ponding_hazard": round(min(1.0, (day_r24 / 80.0) * (1.0 / max(0.2, base_params.slope or 1.0))), 2),
-                "water_level": round(max(0.5, min(8.0, 1.2 + (day_r72 * 0.025))), 2),
-                "soil_moisture": round(min(0.98, max(0.15, 0.40 + (day_r72 * 0.003))), 2)
+                "rainfall_1h": round(float(day_feat25["rainfall_1h"]), 2),
+                "rainfall_3h": round(float(day_feat25["rainfall_3h"]), 2),
+                "rainfall_24h": round(float(day_feat25["rainfall_24h"]), 2),
+                "rainfall_72h": round(float(day_feat25["rainfall_72h"]), 2),
+                "precip_ratio": round(float(day_feat25["precip_ratio"]), 3),
+                "drainage_capacity": round(float(day_feat25["drainage_capacity"]), 1),
+                "drainage_stress": round(float(day_feat25["drainage_stress"]), 3),
+                "ponding_hazard": round(float(day_feat25["ponding_hazard"]), 2),
+                "water_level": round(float(day_feat25["water_level"]), 2),
+                "soil_moisture": round(float(day_feat25["soil_moisture"]), 3)
             },
             "historical_dynamic_parameters": {
-                "ndwi": round(min(0.85, max(-0.2, float(base_params.ndwi or 0.12) + (depth * 0.4) + (day_r24 * 0.003))), 3),
-                "ndvi": round(max(0.15, min(0.75, 0.42 + (day_r72 * 0.0015) - (depth * 0.2))), 3),
-                "water_contrast": round(max(0.1, min(1.0, 0.18 + (depth * 0.6) + (day_r24 * 0.004))), 2)
+                "ndwi": round(float(day_feat25["ndwi"]), 3),
+                "ndvi": round(float(day_feat25["ndvi"]), 3),
+                "water_contrast": round(float(day_feat25["water_contrast"]), 3)
             }
         }
 
@@ -396,10 +436,34 @@ def forecast_7day_inundation_trajectory(
             "twenty_five_parameters": twenty_five_params
         }
 
-    # Reconstruct Past 7 Days (1 Week Prior: Days -7 to -1)
+    # Fetch both Past 7 Days (-7d to -1d) and Future 7 Days (+1d to +7d) from live Open-Meteo NWP
     past_7days_observed = []
     past_rain_multipliers = [0.35, 0.20, 0.45, 0.15, 0.10, 0.30, 0.05]
-    if curr_r72 > 0:
+    past_cache_key = (round(lat, 2), round(lng, 2), start_date.strftime("%Y-%m-%d"))
+    om_past_precips = _PAST_RAIN_CACHE.get(past_cache_key, [])
+    om_future_precips = _FUTURE_RAIN_CACHE.get(past_cache_key, [])
+    if not om_past_precips or not om_future_precips:
+        try:
+            om_url = (
+                f"https://api.open-meteo.com/v1/forecast?"
+                f"latitude={lat}&longitude={lng}&past_days=7&forecast_days=8&daily=precipitation_sum&timezone=auto"
+            )
+            resp = requests.get(om_url, timeout=2.5)
+            if resp.status_code == 200:
+                d_json = resp.json().get("daily", {})
+                p_list = d_json.get("precipitation_sum", [])
+                if len(p_list) >= 7:
+                    om_past_precips = [round(float(p or 0.0), 1) for p in p_list[:7]]
+                    _PAST_RAIN_CACHE[past_cache_key] = om_past_precips
+                if len(p_list) >= 15:
+                    om_future_precips = [round(float(p or 0.0), 1) for p in p_list[8:15]]
+                    _FUTURE_RAIN_CACHE[past_cache_key] = om_future_precips
+        except Exception:
+            pass
+
+    if len(om_past_precips) == 7:
+        past_rain_seq = om_past_precips
+    elif curr_r72 > 0:
         rem = max(0.0, curr_r72 - curr_r24)
         past_rain_seq = [
             round(daily_mean * 0.3, 1),
@@ -424,18 +488,36 @@ def forecast_7day_inundation_trajectory(
 
     # Today (Day 0) Live Assessment
     today_observed = evaluate_day_hydrology(0, curr_r24, curr_r72, start_date, is_today=True)
+    rolling_antecedent = [
+        past_rain_seq[-2] if len(past_rain_seq) >= 2 else curr_r24 * 0.5,
+        past_rain_seq[-1] if len(past_rain_seq) >= 1 else curr_r72 * 0.3,
+        curr_r24
+    ]
 
     # Future 7 Days (Days +1 to +7)
+    is_explicit_simulation = (simulated_weather_scenario == "monsoon_surge") or (curr_r24 > 40.0)
     for d in range(1, 8):
         day_date = start_date + timedelta(days=d)
         
-        # Projected 24h rain for day d
-        mult = daily_multipliers[d - 1]
-        base_component = max(daily_mean * 0.8, curr_r24 * 0.3)
-        proj_r24 = round(max(0.0, base_component * mult + (daily_mean * 0.5)), 1)
+        if not is_explicit_simulation and len(om_future_precips) == 7:
+            # Real Open-Meteo 7-day forecasted daily precipitation (mm)
+            proj_r24 = round(max(0.0, float(om_future_precips[d - 1])), 1)
+        elif is_explicit_simulation:
+            # Explicit stress simulation (monsoon_surge or manual storm input > 40mm)
+            mult = daily_multipliers[d - 1]
+            base_component = max(daily_mean * 0.8, curr_r24 * 0.3)
+            proj_r24 = round(max(0.0, base_component * mult + (daily_mean * 0.5)), 1)
+        else:
+            # Offline fallback scaled to current observed wetness regime
+            mult = daily_multipliers[d - 1]
+            is_monsoon_month = start_date.month in baseline.get("monsoon_months", [6, 7, 8, 9])
+            seasonal_mean = daily_mean if is_monsoon_month else min(daily_mean * 0.28, 2.2)
+            base_component = max(seasonal_mean * 0.7, curr_r24 * 0.45)
+            proj_r24 = round(max(0.0, base_component * mult + (seasonal_mean * 0.35)), 1)
+
         total_7day_rain += proj_r24
         
-        # Accumulate 72h rolling precipitation
+        # Accumulate true 72h (3-day) rolling precipitation
         rolling_antecedent.append(proj_r24)
         proj_r72 = round(sum(rolling_antecedent[-3:]), 1)
 
@@ -504,6 +586,9 @@ def forecast_7day_inundation_trajectory(
             "river_discharge": "GloFAS 4.0 River Kinematic Routing"
         },
         "climatology_baseline_2year": baseline,
+        "past_7days_observed": past_7days_observed,
+        "today_observed": today_observed,
+        "combined_14day_timeline": past_7days_observed + [today_observed] + daily_forecasts,
         "daily_forecasts": daily_forecasts,
         "seven_day_forecast": daily_forecasts,
         "rolling_origin_backtesting": HORIZON_ROLLING_BACKTEST,

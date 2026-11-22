@@ -10,7 +10,7 @@ Provides:
 
 import os
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional
 import requests
 
@@ -56,9 +56,13 @@ def fetch_nasa_satellite_telemetry(
         "format": "JSON"
     }
 
+    headers = {}
+    if settings.NASA_EARTHDATA_TOKEN:
+        headers["Authorization"] = f"Bearer {settings.NASA_EARTHDATA_TOKEN}"
+
     if api_url:
         try:
-            resp = requests.get(api_url, params=params, timeout=3.5)
+            resp = requests.get(api_url, params=params, headers=headers, timeout=3.5)
             if resp.status_code == 200:
                 data = resp.json()
                 properties = data.get("properties", {}).get("parameter", {})
@@ -104,29 +108,36 @@ def fetch_nasa_satellite_telemetry(
                         "api_endpoint": api_url,
                         "dataset_portal_url": dataset_url,
                         "api_key_configured": bool(api_key),
+                        "earthdata_token_configured": bool(settings.NASA_EARTHDATA_TOKEN),
                         "mission": "NASA Global Precipitation Measurement (GPM) Core Observatory & NASA POWER",
                         "spatial_resolution": "0.1° x 0.1° (~10 km) Multi-satellite merged IMERG V07B",
                         "license": "NASA Open Data Policy (Public Domain)"
                     },
-                    "retrieved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+                    "retrieved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 }
         except Exception:
             pass
 
-    # Calibrated NASA GPM IMERG Climatological Reference Fallback
-    # Derived from NASA GPM V07B satellite observations
+    # Dynamic satellite/NWP precipitation fallback for the user's exact coordinates
     calibrated_r24 = 0.0
     calibrated_r72 = 0.8
-    if 12.0 <= lat <= 14.0 and 76.5 <= lng <= 78.5: # Bengaluru Plateau
-        calibrated_r24 = 0.0
-        calibrated_r72 = 0.8
-        root_wetness = 0.42
-    elif 18.5 <= lat <= 20.0 and 72.5 <= lng <= 73.5: # Konkan Coastal / Mumbai
-        calibrated_r24 = 6.5
-        calibrated_r72 = 18.2
-        root_wetness = 0.65
-    else:
-        root_wetness = 0.45
+    root_wetness = 0.45
+    try:
+        from services.geospatial_api import fetch_live_open_meteo_rainfall
+        meteo = fetch_live_open_meteo_rainfall(lat, lng)
+        calibrated_r24 = float(meteo.get("rainfall_24h", 0.0))
+        calibrated_r72 = float(meteo.get("rainfall_72h", 0.8))
+        humidity = float(meteo.get("humidity", 60.0))
+        root_wetness = round(min(0.95, max(0.15, (humidity / 100.0) * 0.7 + (calibrated_r72 / 100.0) * 0.2)), 2)
+    except Exception:
+        if 12.0 <= lat <= 14.0 and 76.5 <= lng <= 78.5:
+            calibrated_r24 = 0.0
+            calibrated_r72 = 0.8
+            root_wetness = 0.42
+        elif 18.5 <= lat <= 20.0 and 72.5 <= lng <= 73.5:
+            calibrated_r24 = 6.5
+            calibrated_r72 = 18.2
+            root_wetness = 0.65
 
     hist_records = []
     base_dt = datetime.now() - timedelta(days=7)
@@ -157,10 +168,11 @@ def fetch_nasa_satellite_telemetry(
             "api_endpoint": api_url,
             "dataset_portal_url": dataset_url,
             "api_key_configured": bool(api_key),
+            "earthdata_token_configured": bool(settings.NASA_EARTHDATA_TOKEN),
             "mission": "NASA Global Precipitation Measurement (GPM) Core Observatory & NASA POWER",
             "spatial_resolution": "0.1° x 0.1° (~10 km) Multi-satellite merged IMERG V07B",
             "license": "NASA Open Data Policy (Public Domain)"
         },
-        "retrieved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        "retrieved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     }
 

@@ -506,3 +506,62 @@ class TimelineForecastResponse(BaseModel):
     catchment_hydrodynamics: CatchmentHydrodynamics
     forecast_timeline: List[TimelineHorizonPoint]
 
+
+# ==============================================================================
+# PHASE 8: GOOGLE EARTH ENGINE (GEE) & SATELLITE GEOSPATIAL SCHEMAS
+# ==============================================================================
+
+class GeospatialExtractRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0, description="Latitude (-90 to 90)")
+    longitude: float = Field(..., ge=-180.0, le=180.0, description="Longitude (-180 to 180)")
+    radius: Optional[float] = Field(5000.0, ge=100.0, le=50000.0, description="AOI radius buffer in meters")
+    start_date: Optional[str] = Field(None, description="Start date (YYYY-MM-DD)")
+    end_date: Optional[str] = Field(None, description="End date (YYYY-MM-DD)")
+    polygon: Optional[List[List[float]]] = Field(None, description="Optional custom GeoJSON polygon coordinates [[lon, lat], ...]")
+    force_refresh: Optional[bool] = Field(False, description="Bypass cache and force fresh Earth Engine retrieval")
+
+
+class GeospatialExtractResponse(BaseModel):
+    status: str
+    source: str
+    is_gee_authenticated: bool
+    latitude: float
+    longitude: float
+    radius_meters: float
+    start_date: str
+    end_date: str
+    observation_dates: List[str]
+    observation_count: int
+    elevation: Dict[str, float]
+    slope: Dict[str, float]
+    spectral_indices: Dict[str, float]
+    land_cover: Dict[str, float]
+    hydrological_indices: Dict[str, float]
+    extracted_at_utc: str
+    cached: bool = False
+
+
+class GeospatialMapLayersRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    radius: Optional[float] = Field(5000.0, ge=100.0, le=50000.0)
+    layer_type: Optional[str] = Field("ndwi", description="Layer type: ndwi, ndvi, elevation, slope, or true_color")
+
+
+class GeospatialMapLayersResponse(BaseModel):
+    status: str
+    layer_type: str
+    map_id: Optional[str] = None
+    token: Optional[str] = None
+    tile_url: str
+    vis_params: Dict[str, Any]
+
+
+class FloodForecastLocationRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    location_name: Optional[str] = None
+    radius: Optional[float] = 5000.0
+    include_7day_forecast: Optional[bool] = True
+
+

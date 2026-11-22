@@ -199,9 +199,9 @@ def fetch_live_open_meteo_rainfall(latitude: float, longitude: float, location_n
             rain_codes = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
             is_rain_code = weather_code in rain_codes
 
-            if raw_rain >= 0.25 or is_rain_code:
+            if raw_rain >= 0.25:
                 is_raining = True
-                curr_rain = round(max(raw_rain, 2.0 if is_rain_code and raw_rain < 0.25 else raw_rain), 2)
+                curr_rain = round(raw_rain, 2)
                 weather_desc = f"Rain ({curr_rain} mm/h)"
             else:
                 curr_rain = 0.0
@@ -220,17 +220,12 @@ def fetch_live_open_meteo_rainfall(latitude: float, longitude: float, location_n
             if curr_idx == -1:
                 curr_idx = min(72, len(precip_series) - 1) if precip_series else 0
 
-            # Sum strictly elapsed past precipitation (not future forecast!)
-            past_24_slice = precip_series[max(0, curr_idx - 23) : curr_idx + 1] if precip_series else []
-            past_72_slice = precip_series[max(0, curr_idx - 71) : curr_idx + 1] if precip_series else []
+            # Sum strictly elapsed past precipitation (not future forecast!), safely ignoring None
+            past_24_slice = [float(x or 0.0) for x in (precip_series[max(0, curr_idx - 23) : curr_idx + 1] if precip_series else [])]
+            past_72_slice = [float(x or 0.0) for x in (precip_series[max(0, curr_idx - 71) : curr_idx + 1] if precip_series else [])]
 
             r24 = round(float(sum(past_24_slice)), 2)
             r72 = round(float(sum(past_72_slice)), 2)
-
-            # If location is currently raining, active rain creates immediate surface accumulation
-            if is_raining and curr_rain > 0:
-                r24 = round(max(r24, curr_rain * 3.5), 2)
-                r72 = round(max(r72, r24 * 1.5), 2)
 
             ratio = round(r72 / (r24 + 1.0), 3)
 
