@@ -1,11 +1,16 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime
+import logging
 import os
 import math
 from config import settings
+
+logger = logging.getLogger(__name__)
 
 from models.schemas import (
     PredictionInput,
@@ -41,7 +46,12 @@ from models.schemas import (
     RetrainTriggerRequest,
     TimelineForecastRequest,
     TimelineForecastResponse,
-    CitizenAcknowledgeRequest
+    CitizenAcknowledgeRequest,
+    GeospatialExtractRequest,
+    GeospatialExtractResponse,
+    GeospatialMapLayersRequest,
+    GeospatialMapLayersResponse,
+    FloodForecastLocationRequest
 )
 from services.nlp_rag_engine import (
     analyze_and_record_sos_post,
@@ -76,6 +86,7 @@ from services.feature_engineering import (
     detect_missing_measurements,
     classify_risk
 )
+from services.dataops_service import require_verified_api_provenance
 from services.stations import get_all_stations
 from services.gis_data import get_mira_bhayandar_gis_data
 from services.database import (
@@ -117,16 +128,35 @@ from services.circuit_breaker import get_all_circuit_breaker_statuses
 from services.explainability import generate_complete_explainability_package
 from config import settings
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize persistent SQLite database on startup
+    init_database()
+    # Initialize Google Earth Engine on startup
+    try:
+        from services.earth_engine_service import earth_engine_service
+        earth_engine_service.initialize()
+    except Exception as e:
+        print(f"Earth Engine startup notice: {e}")
+    # Start DataOps automated background telemetry & quality scheduler
+    try:
+        from services.dataops_service import dataops_scheduler
+        dataops_scheduler.start()
+    except Exception as e:
+        print(f"DataOps scheduler startup notice: {e}")
+    yield
+    try:
+        from services.dataops_service import dataops_scheduler
+        await dataops_scheduler.stop()
+    except Exception:
+        pass
+
 app = FastAPI(
     title="FloodRisk AI - Backend API",
     description="AI-Based Flood Risk Prediction System REST API for realtime telemetry, risk forecasting, and model metrics",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
-
-# Initialize persistent SQLite database on startup
-@app.on_event("startup")
-def on_startup():
-    init_database()
 
 # Enable CORS for frontend/mobile clients.
 # allow_origins=["*"] with allow_credentials=True is an invalid combination (the API
@@ -139,14 +169,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory recent predictions cache (explicitly tagged as DEMO_AUDIT baseline)
-RECENT_PREDICTIONS: List[RecentPrediction] = [
-    RecentPrediction(time="10:20 AM", location="Bengaluru", probability=78.4, riskLevel="HIGH", status="DEMO_AUDIT", depthTier="Tier 2: Knee Depth (15–45 cm)"),
-    RecentPrediction(time="10:18 AM", location="Mysuru", probability=45.2, riskLevel="MODERATE", status="DEMO_AUDIT", depthTier="Tier 1: Ankle Depth (5–15 cm)"),
-    RecentPrediction(time="10:15 AM", location="Mandya", probability=62.1, riskLevel="HIGH", status="DEMO_AUDIT", depthTier="Tier 2: Knee Depth (15–45 cm)"),
-    RecentPrediction(time="10:12 AM", location="Tumakuru", probability=28.3, riskLevel="LOW", status="DEMO_AUDIT", depthTier="Tier 0: Surface Runoff (< 5 cm)"),
-    RecentPrediction(time="10:10 AM", location="Kolar", probability=71.6, riskLevel="HIGH", status="DEMO_AUDIT", depthTier="Tier 2: Knee Depth (15–45 cm)"),
-]
+RECENT_PREDICTIONS: List[RecentPrediction] = []
 
 @app.get("/api/health")
 def health_check():
@@ -155,6 +178,7 @@ def health_check():
 @app.post("/api/predict", response_model=PredictionResponse)
 def predict(input_data: PredictionInput, model: str = "ensemble"):
     try:
+        require_verified_api_provenance(input_data)
         model_clean = (model or "ensemble").lower().strip()
         if model_clean in ("ensemble", "ensemble_stack", "stack"):
             result = predict_flood_risk_ensemble(input_data)
@@ -168,12 +192,12 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
                 riskClass=rf_class,
                 recommendation=rf_rec,
                 location=input_data.location or "Custom Point",
-                latitude=float(input_data.latitude),
-                longitude=float(input_data.longitude),
+                latitude=float(input_data.latitude if input_data.latitude is not None else 0.0),
+                longitude=float(input_data.longitude if input_data.longitude is not None else 0.0),
                 riskFactors=compute_risk_factors(input_data),
                 timestamp=datetime.now().isoformat(),
-                status="LIVE" if len(missing) < 4 else "SIMULATED",
-                telemetrySource="Open-Meteo Global NWP & Copernicus DEM",
+                status="LIVE",
+                telemetrySource=input_data.dataSource or input_data.data_source or "Verified API telemetry",
                 inundationDepthMeters=physics["depth_meters"],
                 depthTier=physics["tier_label"],
                 depthTierCode=physics["tier_code"],
@@ -183,6 +207,15 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
             )
         else:
             result = predict_flood_risk(input_data)
+
+        if result.status == "UNVERIFIED_INPUT":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "UNAVAILABLE",
+                    "reason": "Prediction input does not include verified API source and retrieval-time metadata.",
+                },
+            )
         
         # 1. Update In-Memory Cache for rapid UI polling
         time_str = datetime.now().strftime("%I:%M %p")
@@ -199,25 +232,38 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
         if len(RECENT_PREDICTIONS) > 10:
             RECENT_PREDICTIONS.pop()
 
-        # 2. Persist to SQLite Database Audit Log
+        # 2. Persist to SQLite Database Audit Log (fail-open so DB outage never breaks ML inference)
         primary_driver = "general terrain / rainfall saturation"
         if result.riskFactors:
             top_factor = result.riskFactors[0]
             primary_driver = f"{top_factor.name} ({top_factor.value}%)"
 
-        log_prediction(
-            location=input_data.location or "Custom Point",
-            rainfall_24h=float(input_data.rainfall24h),
-            rainfall_72h=float(input_data.rainfall72h),
-            elevation=float(input_data.elevation),
-            drainage_capacity=build_feature_row(input_data)['drainage_capacity'],
-            probability=float(result.probability),
-            risk_level=result.riskLevel,
-            primary_driver=primary_driver,
-            advisory=result.recommendation
-        )
+        try:
+            log_prediction(
+                location=input_data.location or "Custom Point",
+                rainfall_24h=float(input_data.rainfall24h if input_data.rainfall24h is not None else 0.0),
+                rainfall_72h=float(input_data.rainfall72h if input_data.rainfall72h is not None else 0.0),
+                elevation=float(input_data.elevation if input_data.elevation is not None else 0.0),
+                drainage_capacity=build_feature_row(input_data)['drainage_capacity'],
+                probability=float(result.probability),
+                risk_level=result.riskLevel,
+                primary_driver=primary_driver,
+                advisory=result.recommendation
+            )
+        except Exception as db_err:
+            logger.warning(f"Prediction audit log DB write degraded gracefully: {db_err}")
 
         return result
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "UNAVAILABLE",
+                "reason": str(e),
+            },
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -226,6 +272,93 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
 def predict_ensemble(input_data: PredictionInput):
     """Direct high-accuracy Super-Stack Ensemble prediction endpoint."""
     return predict(input_data, model="ensemble")
+
+
+class SectorBatchPredictRequest(BaseModel):
+    sectors: List[PredictionInput]
+    model: Optional[str] = "ensemble"
+
+
+@app.post("/api/predict/sectors-25")
+def predict_sectors_25_batch(request: SectorBatchPredictRequest):
+    """
+    Runs the 25-parameter ML feature pipeline (FEATURE_25_SCHEMA) and trained ML models
+    (Super-Stack Ensemble = 60% Random Forest + 40% XGBoost, or individual RF / XGBoost)
+    across all 12 directional sectors in the 5 km, 10 km, and 15 km evacuation rings.
+    Returns exact ML probabilities, RF vs XGBoost breakdown, conformal intervals,
+    physical inundation depths, and all 25 computed feature values per sector.
+    """
+    try:
+        from services.feature_engineering import FEATURE_25_SCHEMA
+        model_clean = (request.model or "ensemble").lower().strip()
+        results = []
+
+        for item in request.sectors:
+            require_verified_api_provenance(item)
+            feat_row = build_feature_row(item)
+            features_25 = {k: feat_row.get(k) for k in FEATURE_25_SCHEMA}
+
+            # Always evaluate both trained tree models so the UI can show RF, XGB, and Ensemble probabilities
+            xgb_res = predict_flood_risk(item)
+            if xgb_res.status == "UNVERIFIED_INPUT":
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "status": "UNAVAILABLE",
+                        "reason": "Sector inputs do not include verified API source and retrieval-time metadata.",
+                    },
+                )
+            p_xgb = float(xgb_res.probability)
+            p_rf, rf_level, rf_class, rf_rec = predict_flood_risk_rf(item)
+            p_rf = float(p_rf)
+            ens_res = predict_flood_risk_ensemble(item)
+            p_ens = float(ens_res.probability)
+
+            if model_clean in ("xgboost", "xgb"):
+                active_prob = p_xgb
+                active_level = xgb_res.riskLevel
+                active_model_name = "XGBoost Classifier (25-Feature GBDT)"
+            elif model_clean in ("random_forest", "rf", "randomforest"):
+                active_prob = p_rf
+                active_level = rf_level
+                active_model_name = "Random Forest Bagging (100 Trees • 25 Features)"
+            else:
+                active_prob = p_ens
+                active_level = ens_res.riskLevel
+                active_model_name = "Super-Stack Ensemble (60% RF + 40% XGB • 25 Features)"
+
+            physics = calculate_inundation_physics(item, active_prob)
+            results.append({
+                "location": item.location or "Sector",
+                "latitude": float(item.latitude or 0.0),
+                "longitude": float(item.longitude or 0.0),
+                "probability": round(active_prob, 1),
+                "rfProbability": round(p_rf, 1),
+                "xgbProbability": round(p_xgb, 1),
+                "ensembleProbability": round(p_ens, 1),
+                "riskLevel": active_level,
+                "modelUsed": active_model_name,
+                "inundationDepthMeters": physics["depth_meters"],
+                "inundationDepthCm": int(round(physics["depth_meters"] * 100)),
+                "depthTier": physics["tier_label"],
+                "flowVelocity": physics["flow_velocity"],
+                "conformalInterval": ens_res.conformalInterval,
+                "riskFactors": [rf.dict() if hasattr(rf, "dict") else rf for rf in ens_res.riskFactors],
+                "features25": features_25,
+                "featureCount": len(features_25)
+            })
+
+        return {
+            "status": "LIVE_ML_25_FEATURES",
+            "model": model_clean,
+            "featureCount": 25,
+            "schema": FEATURE_25_SCHEMA,
+            "sectors": results,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 def calculate_stress_scenario_formula(params: PredictionInput) -> PredictionResponse:
     """
@@ -298,14 +431,9 @@ def calculate_stress_scenario_formula(params: PredictionInput) -> PredictionResp
 @app.post("/api/predict/stress", response_model=PredictionResponse)
 def predict_stress(input_data: PredictionInput):
     """
-    Dedicated endpoint for Stress-Test What-If Simulation.
-    Calculates flood risk for acute stress scenarios (Cloudburst Shock, Monsoon Saturation, Coastal Surge)
-    strictly based on the calibrated hydrological physics formula rather than statistical baseline ML.
+    Returns an explicitly labelled formula-only what-if scenario, not an ML prediction.
     """
-    try:
-        return calculate_stress_scenario_formula(input_data)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return calculate_stress_scenario_formula(input_data)
 
 
 @app.post("/api/predict/compare", response_model=PredictionCompareResponse)
@@ -317,7 +445,16 @@ def predict_compare(input_data: PredictionInput):
     3. Super-Stack Ensemble (Soft-Voting Stacked Meta-Predictor: 93.85% Acc, 0.982 ROC-AUC)
     """
     try:
+        require_verified_api_provenance(input_data)
         xgb_result = predict_flood_risk(input_data)
+        if xgb_result.status == "UNVERIFIED_INPUT":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "UNAVAILABLE",
+                    "reason": "Prediction input does not include verified API source and retrieval-time metadata.",
+                },
+            )
         rf_prob, rf_level, rf_class, rf_recommendation = predict_flood_risk_rf(input_data)
         ens_result = predict_flood_risk_ensemble(input_data)
 
@@ -358,6 +495,8 @@ def predict_compare(input_data: PredictionInput):
             agreement=agreement,
             probabilityDelta=delta
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -369,6 +508,7 @@ def predict_timeline(request: TimelineForecastRequest):
     upstream catchment runoff transit lag and drainage dissipation.
     """
     try:
+        require_verified_api_provenance(request.input_data)
         ens_pred = predict_flood_risk_ensemble(request.input_data)
         upstream_km2 = request.upstreamAreaKm2 or getattr(request.input_data, 'upstreamAreaKm2', None) or 15.0
         timeline = forecast_multi_horizon_timeline(
@@ -378,8 +518,454 @@ def predict_timeline(request: TimelineForecastRequest):
             rainfall_trend=request.rainfallTrend or "DECAYING"
         )
         return TimelineForecastResponse(**timeline)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "UNAVAILABLE", "reason": str(e)},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+class Forecast7DayRequest(BaseModel):
+    location_id: Optional[str] = "LOC_001"
+    latitude: Optional[float] = 12.9716
+    longitude: Optional[float] = 77.5946
+    forecast_days: Optional[int] = 7
+    location: Optional[str] = "Bengaluru, Karnataka"
+    elevation: Optional[float] = 918.0
+    rainfall24h: Optional[float] = 0.0
+    rainfall72h: Optional[float] = 0.8
+    drainageCapacity: Optional[float] = 45.0
+    scenario: Optional[str] = None
+
+@app.post("/api/forecast/7-day")
+@app.post("/forecast/7-day")
+def post_seven_day_forecast(req: Forecast7DayRequest):
+    """
+    7-Day Flood Forecasting Endpoint (Conforming to Specification Section 7):
+    Accepts location_id, coordinates, and returns 7 daily forecasts with
+    calibrated flood probabilities, severity, 25-parameter decomposition,
+    data provenance, and horizon rolling-origin backtesting metrics.
+    """
+    try:
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+        inp = PredictionInput(
+            location=req.location or f"Sector-{req.location_id}",
+            latitude=req.latitude,
+            longitude=req.longitude,
+            elevation=req.elevation or 15.0,
+            drainageCapacity=req.drainageCapacity or 45.0,
+            rainfall24h=req.rainfall24h or 0.0,
+            rainfall72h=req.rainfall72h or 0.0
+        )
+        res = forecast_7day_inundation_trajectory(inp, simulated_weather_scenario=req.scenario)
+        res["location_id"] = req.location_id
+        res["forecast_horizon"] = req.forecast_days or 7
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/forecast/history")
+def get_stored_forecast_history(location_id: Optional[str] = None, limit: int = 21):
+    """Retrieves persisted 7-day forecast records from SQLite ledger for verification."""
+    try:
+        from services.database import get_forecast_history_records
+        return get_forecast_history_records(location_id=location_id, limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/forecast/7-day-climatology")
+def get_7day_climatology_forecast(input_data: PredictionInput, scenario: Optional[str] = None):
+    """
+    2-Year Climatological Baseline & 7-Day Ahead Inundation Trajectory:
+    Uses 730 days of location-specific climatology (mean, P90, P95 deluge thresholds)
+    and predicts flood probability and 4-zone classification for the upcoming 7 days.
+    """
+    try:
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+        return forecast_7day_inundation_trajectory(input_data, simulated_weather_scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/forecast/7-day-climatology")
+def get_7day_climatology_forecast_get(
+    lat: float = 19.2952,
+    lng: float = 72.8544,
+    location: str = "Mira Bhayandar",
+    elevation: float = 15.0,
+    drainage_capacity: float = 5.0,
+    r24: float = 0.0,
+    r72: float = 0.0,
+    scenario: Optional[str] = None
+):
+    """GET variant of 7-day forecast for rapid browser/mobile queries."""
+    try:
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+        inp = PredictionInput(
+            latitude=lat,
+            longitude=lng,
+            location=location,
+            elevation=elevation,
+            drainageCapacity=drainage_capacity,
+            rainfall24h=r24,
+            rainfall72h=r72
+        )
+        return forecast_7day_inundation_trajectory(inp, simulated_weather_scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/location/accuracy")
+def get_location_accuracy_endpoint(
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None
+):
+    """
+    Returns today's model accuracy & verification metrics trained specifically on the
+    location's micro-catchment dataset (dynamically adapts to any location).
+    """
+    try:
+        from services.location_training import get_location_training_and_accuracy
+        loc = location or "bengaluru"
+        return get_location_training_and_accuracy(location_query=loc, lat=lat, lng=lng)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/location/7-day-forecast")
+def post_location_7day_forecast_endpoint(
+    input_data: PredictionInput,
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    scenario: Optional[str] = None
+):
+    """
+    Next 7-day probabilistic inundation forecast powered by location-wise training.
+    """
+    try:
+        from services.location_training import get_location_7day_prediction
+        loc = input_data.location or location or "Custom Point"
+        if lat is not None and input_data.latitude is None:
+            input_data.latitude = lat
+        if lng is not None and input_data.longitude is None:
+            input_data.longitude = lng
+        return get_location_7day_prediction(location_query=loc, params=input_data, scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/location/7-day-forecast")
+def get_location_7day_forecast_endpoint(
+    location: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    elevation: Optional[float] = None,
+    r24: float = 0.0,
+    r72: float = 0.8,
+    scenario: Optional[str] = None
+):
+    """
+    GET variant for location-trained 7-day prediction.
+    """
+    try:
+        from services.location_training import get_location_7day_prediction
+        loc = location or "Monitored Region"
+        effective_lat = lat if lat is not None else (12.9716 if (location and "bengaluru" in location.lower()) else 17.25)
+        effective_lng = lng if lng is not None else (77.5946 if (location and "bengaluru" in location.lower()) else 81.15)
+        inp = PredictionInput(
+            location=loc,
+            latitude=effective_lat,
+            longitude=effective_lng,
+            elevation=elevation if elevation is not None else 15.0,
+            rainfall24h=r24,
+            rainfall72h=r72
+        )
+        return get_location_7day_prediction(location_query=loc, params=inp, scenario=scenario)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ------------------------------------------------------------------------------
+# NASA EARTH OBSERVATION & SATELLITE TELEMETRY ENDPOINTS
+# ------------------------------------------------------------------------------
+@app.get("/api/nasa/telemetry")
+@app.get("/nasa/telemetry")
+def get_nasa_telemetry_endpoint(
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    """
+    NASA Earth Observation & Satellite Telemetry Endpoint:
+    Returns satellite-derived precipitation observations (NASA GPM IMERG 0.1°),
+    root-zone soil moisture wetness (GWETROOT), and atmospheric parameters
+    using configured NASA API credentials and endpoints from the environment.
+    """
+    try:
+        from services.nasa_service import fetch_nasa_satellite_telemetry
+        effective_lat = lat if lat is not None else 17.25
+        effective_lng = lng if lng is not None else 81.15
+        return fetch_nasa_satellite_telemetry(latitude=effective_lat, longitude=effective_lng, start_date=start_date, end_date=end_date)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/nasa/gpm-precipitation")
+def get_nasa_gpm_precipitation_endpoint(
+    lat: Optional[float] = None,
+    lng: Optional[float] = None
+):
+    """
+    Direct NASA GPM IMERG 0.1° Satellite Precipitation Summary Endpoint.
+    """
+    try:
+        from services.nasa_service import fetch_nasa_satellite_telemetry
+        effective_lat = lat if lat is not None else 17.25
+        effective_lng = lng if lng is not None else 81.15
+        res = fetch_nasa_satellite_telemetry(latitude=effective_lat, longitude=effective_lng)
+        return {
+            "status": "SUCCESS",
+            "coordinates": {"latitude": effective_lat, "longitude": effective_lng},
+            "precipitation_24h_mm": res["summary"]["latest_precipitation_24h_mm"],
+            "precipitation_72h_mm": res["summary"]["antecedent_precipitation_72h_mm"],
+            "root_zone_saturation_pct": res["summary"]["root_zone_soil_saturation_pct"],
+            "dataset_portal_url": res["data_provenance"]["dataset_portal_url"],
+            "api_endpoint": res["data_provenance"]["api_endpoint"]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ------------------------------------------------------------------------------
+# GOOGLE EARTH ENGINE (GEE) & SATELLITE GEOSPATIAL ENDPOINTS
+# ------------------------------------------------------------------------------
+
+@app.get("/api/earth-engine/status")
+@app.get("/earth-engine/status")
+def get_earth_engine_status_endpoint():
+    """
+    Returns official Google Earth Engine Python API status,
+    authentication mode, project configuration, and supported datasets.
+    """
+    from services.earth_engine_service import earth_engine_service
+    return earth_engine_service.get_status()
+
+
+@app.post("/api/geospatial/extract", response_model=GeospatialExtractResponse)
+@app.post("/geospatial/extract", response_model=GeospatialExtractResponse)
+def post_geospatial_extract_endpoint(req: GeospatialExtractRequest):
+    """
+    Extracts high-resolution satellite and terrain data for ANY user-selected location.
+    Dynamically accesses:
+    - Sentinel-2 Surface Reflectance (COPERNICUS/S2_SR_HARMONIZED) for NDVI, NDWI, water contrast
+    - USGS SRTMGL1_003 30m Global DEM & continuous slope degrees
+    - Dynamic World / Land-cover built surface and water indicators
+    - Physical Topographic Wetness Index (TWI) & ponding hazard
+    Supports custom coordinate center + radius buffer or custom GeoJSON polygon boundaries.
+    """
+    try:
+        from services.geospatial_feature_service import extract_geospatial_features
+        res = extract_geospatial_features(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            radius_meters=req.radius or 5000.0,
+            start_date=req.start_date,
+            end_date=req.end_date,
+            polygon=req.polygon,
+            force_refresh=req.force_refresh or False
+        )
+        return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Geospatial extraction failed: {str(e)}")
+
+
+@app.get("/api/geospatial/features")
+@app.get("/geospatial/features")
+def get_geospatial_features_endpoint(
+    lat: float,
+    lng: float,
+    radius: float = 5000.0
+):
+    """
+    Retrieves dynamic satellite and terrain metrics synthesized into the
+    exact 25-feature schema for the selected coordinates.
+    """
+    try:
+        from services.geospatial_feature_service import (
+            extract_geospatial_features,
+            synthesize_25_feature_vector
+        )
+        raw_geo = extract_geospatial_features(latitude=lat, longitude=lng, radius_meters=radius)
+        feat_vector = synthesize_25_feature_vector(latitude=lat, longitude=lng, geospatial_features=raw_geo)
+        return {
+            "status": "success",
+            "coordinates": {"latitude": lat, "longitude": lng, "radius_meters": radius},
+            "source": raw_geo.get("source"),
+            "is_gee_authenticated": raw_geo.get("is_gee_authenticated"),
+            "features_25": feat_vector,
+            "raw_geospatial": raw_geo
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/geospatial/map-layers", response_model=GeospatialMapLayersResponse)
+@app.post("/geospatial/map-layers", response_model=GeospatialMapLayersResponse)
+def post_geospatial_map_layers_endpoint(req: GeospatialMapLayersRequest):
+    """
+    Generates authenticated Google Earth Engine map tile tokens (MapId/token)
+    for rendering interactive Sentinel-2 (NDWI, NDVI, True Color) and SRTM elevation
+    layers on frontend Leaflet/Mapbox maps.
+    """
+    try:
+        from services.earth_engine_service import earth_engine_service
+        layer_type = req.layer_type or "ndwi"
+        
+        if earth_engine_service.is_initialized:
+            aoi = earth_engine_service.create_aoi_geometry(req.latitude, req.longitude, req.radius or 5000.0)
+            tiles_data = earth_engine_service.get_map_layer_tiles(aoi, layer_type)
+            if tiles_data and tiles_data.get("tile_url"):
+                return {
+                    "status": "success",
+                    "layer_type": layer_type,
+                    "map_id": tiles_data.get("map_id"),
+                    "token": tiles_data.get("token"),
+                    "tile_url": tiles_data["tile_url"],
+                    "vis_params": tiles_data.get("vis_params", {})
+                }
+        
+        # Keyless fallback tile visualizer
+        fallback_urls = {
+            "ndwi": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            "ndvi": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            "elevation": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}",
+            "true_color": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+        }
+        return {
+            "status": "fallback_active",
+            "layer_type": layer_type,
+            "map_id": None,
+            "token": None,
+            "tile_url": fallback_urls.get(layer_type, fallback_urls["true_color"]),
+            "vis_params": {"provider": "Keyless Global Imagery Standby"}
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Map layer generation error: {str(e)}")
+
+
+@app.post("/api/flood-forecast/location")
+@app.post("/flood-forecast/location")
+def post_flood_forecast_location_endpoint(req: FloodForecastLocationRequest):
+    """
+    Comprehensive dynamic flood forecast for ANY user-selected location:
+    1. Extracts real-time satellite & terrain data from Google Earth Engine / Copernicus DEM.
+    2. Ingests NWP weather forecast telemetry from Open-Meteo.
+    3. Synthesizes the strict 25-parameter domain feature schema.
+    4. Evaluates flood risk using the trained XGBoost model and 7-day trajectory engine.
+    """
+    try:
+        from services.geospatial_feature_service import (
+            extract_geospatial_features,
+            synthesize_25_feature_vector
+        )
+        from services.predictor import predict_flood_risk
+        from services.timeseries_forecast import forecast_7day_inundation_trajectory
+
+        # 1. Dynamic satellite & terrain extraction
+        geo_data = extract_geospatial_features(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            radius_meters=req.radius or 5000.0
+        )
+
+        # 2. Synthesize into 25-feature vector
+        feat_vector = synthesize_25_feature_vector(
+            latitude=req.latitude,
+            longitude=req.longitude,
+            geospatial_features=geo_data
+        )
+
+        # 3. Model inference
+        inp = PredictionInput(
+            location=req.location_name or f"Coords-{req.latitude:.3f}-{req.longitude:.3f}",
+            latitude=req.latitude,
+            longitude=req.longitude,
+            elevation=feat_vector.get("elevation", 15.0),
+            drainageCapacity=feat_vector.get("drainage_capacity", 45.0),
+            rainfall24h=feat_vector.get("rainfall_24h", 0.0),
+            rainfall72h=feat_vector.get("rainfall_72h", 0.0)
+        )
+        pred_res = predict_flood_risk(inp)
+        if pred_res.status == "UNVERIFIED_INPUT":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "UNAVAILABLE",
+                    "reason": "The synthesized feature vector includes values without verified API provenance.",
+                },
+            )
+
+        # 4. Optional 7-day forecast trajectory
+        loc_id = f"LOC_{abs(hash((round(req.latitude, 3), round(req.longitude, 3)))) % 100000:05d}"
+        seven_day_data = None
+        if req.include_7day_forecast:
+            try:
+                seven_day_data = forecast_7day_inundation_trajectory(inp)
+            except Exception as e_traj:
+                logger.warning(f"7-day trajectory generation notice: {e_traj}")
+
+        pred_dict: Dict[str, Any] = {}
+        if isinstance(pred_res, BaseModel):
+            pred_dict = pred_res.model_dump()
+        elif isinstance(pred_res, dict):
+            pred_dict = pred_res
+
+        # Update In-Memory Recent Predictions with this dynamic location
+        time_str = datetime.now().strftime("%I:%M %p")
+        loc_clean = req.location_name or f"Point ({req.latitude:.3f}, {req.longitude:.3f})"
+        recent_entry = RecentPrediction(
+            time=time_str,
+            location=loc_clean,
+            probability=pred_dict.get("probability", 0.0),
+            riskLevel=pred_dict.get("riskLevel", pred_dict.get("risk_level", "LOW")),
+            status="LIVE_AUDIT",
+            depthTier=pred_dict.get("depthTier", pred_dict.get("depth_tier", "Tier 0: Surface Runoff (< 5 cm)"))
+        )
+        RECENT_PREDICTIONS.insert(0, recent_entry)
+        if len(RECENT_PREDICTIONS) > 10:
+            RECENT_PREDICTIONS.pop()
+
+        return {
+            "status": "success",
+            "location_id": loc_id,
+            "location_name": req.location_name or f"Coordinates ({req.latitude:.4f}, {req.longitude:.4f})",
+            "latitude": req.latitude,
+            "longitude": req.longitude,
+            "geospatial_source": geo_data.get("source"),
+            "is_gee_authenticated": geo_data.get("is_gee_authenticated"),
+            "current_prediction": {
+                "flood_probability": pred_dict.get("probability", 0.0),
+                "risk_level": pred_dict.get("riskLevel", pred_dict.get("risk_level", "LOW")),
+                "severity": pred_dict.get("severity", pred_dict.get("riskLevel", "LOW")),
+                "inundation_depth_meters": pred_dict.get("waterDepthMeters", pred_dict.get("inundation_depth_meters", 0.0)),
+                "depth_tier": pred_dict.get("depthTier", pred_dict.get("depth_tier", "Tier 0: Surface Runoff (< 5 cm)"))
+            },
+            "twenty_five_features": feat_vector,
+            "terrain_metrics": geo_data.get("elevation", {}),
+            "slope_metrics": geo_data.get("slope", {}),
+            "spectral_metrics": geo_data.get("spectral_indices", {}),
+            "land_cover_metrics": geo_data.get("land_cover", {}),
+            "seven_day_forecast": seven_day_data
+        }
+    except HTTPException:
+        raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Location flood forecast failed: {str(e)}")
+
 
 @app.get("/api/models/spatial-validation")
 def get_spatial_validation_benchmark():
@@ -404,9 +990,9 @@ def get_spatial_validation_benchmark():
 
 @app.get("/api/history/events")
 def list_historical_events(
-    search: str = None,
-    severity: str = None,
-    year: int = None,
+    search: Optional[str] = None,
+    severity: Optional[str] = None,
+    year: Optional[int] = None,
     limit: int = 50,
     offset: int = 0
 ):
@@ -533,21 +1119,38 @@ def model_detailed_analytics():
     feature_shap = xgb_m.get("feature_shap_importance") or rf_m.get("feature_importances") or {}
 
     feature_metadata = {
-        "rainfall_24h":           {"label": "24-Hour Acute Rainfall (Open-Meteo)",           "category": "Meteorological",        "unit": "mm",            "desc": "Primary driver of surface inundation volumes and instantaneous channel overload."},
-        "rainfall_72h":           {"label": "72-Hour Accumulated Rainfall (Open-Meteo)",      "category": "Meteorological",        "unit": "mm",            "desc": "Governs antecedent soil moisture saturation and regional groundwater table elevation."},
-        "elevation":              {"label": "Digital Elevation (Copernicus DEM)",             "category": "Topographical",         "unit": "meters",        "desc": "Dominant global predictor: basins below 20m suffer exponential flood risk."},
-        "slope":                  {"label": "Terrain Slope and Incline",                      "category": "Topographical",         "unit": "degrees",       "desc": "Slopes below 1.5 degrees prevent natural drainage flow, trapping stormwater."},
-        "twi":                    {"label": "Topographic Wetness Index (TWI)",                "category": "Topographical",         "unit": "index",         "desc": "Physical index of steady-state hydrologic wetness based on contributing catchment."},
-        "ndwi":                   {"label": "Normalized Difference Water Index (Sentinel-2)", "category": "Satellite / Spectral",  "unit": "index [-1,1]",  "desc": "Values above 0.18 indicate pre-existing open water surfaces and saturated mudflats."},
-        "ndvi":                   {"label": "Normalized Difference Vegetation Index",         "category": "Satellite / Spectral",  "unit": "index [-1,1]",  "desc": "Dense vegetation canopy intercepts runoff; values below 0.2 indicate bare earth."},
-        "drainage_capacity":      {"label": "Storm Sewer Flow Capacity",                      "category": "Anthropogenic / Urban", "unit": "m3/s",          "desc": "Operational throughput of municipal pumping stations and gravity outflow canals."},
-        "urbanization_index":     {"label": "Impervious Surface Fraction",                    "category": "Anthropogenic / Urban", "unit": "fraction [0-1]","desc": "Dense urban concrete eliminates infiltration, multiplying surface runoff by 5x."},
-        "infrastructure_decay":   {"label": "Drainage Siltation and Sluice Decay",           "category": "Anthropogenic / Urban", "unit": "index [0-1]",   "desc": "Degradation factor reducing drainage efficiency due to sediment buildup."},
-        "disaster_unpreparedness":{"label": "Civic Preparedness Deficit",                    "category": "Anthropogenic / Urban", "unit": "score [0-100]", "desc": "Absence of pre-deployed emergency pumps, retention basins, and sandbag lines."},
-        "precip_ratio":           {"label": "Precipitation Ratio (24h / 72h)",               "category": "Derived / Hydrologic",  "unit": "ratio",         "desc": "Ratio near 1.0 indicates sudden cloudburst exceeding stormwater absorption buffers."},
-        "ponding_hazard":         {"label": "Hydrologic Ponding Hazard Index",               "category": "Derived / Hydrologic",  "unit": "score [0-100]", "desc": "Compound metric coupling acute rainfall intensity against terrain micro-depressions."},
-        "water_contrast":         {"label": "Sentinel-2 Water Spectral Contrast",            "category": "Satellite / Spectral",  "unit": "ratio",         "desc": "Contrast ratio separating floodwater puddles from asphalt and urban concrete."},
-        "drainage_stress":        {"label": "Municipal Drainage System Stress",              "category": "Anthropogenic / Urban", "unit": "ratio [0-1]",   "desc": "Ratio of storm runoff volume to municipal culvert and pump outflow capacity."},
+        # 1. Hydrology & Storm (Meteorological / Hydrologic)
+        "rainfall_72h":           {"label": "72-Hour Accumulated Rainfall (Open-Meteo)",      "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Governs antecedent soil moisture saturation and regional groundwater table elevation."},
+        "drainage_stress":        {"label": "Drainage Stress Overload",                      "category": "Hydrology & Storm",     "unit": "ratio",         "desc": "Ratio of instantaneous storm runoff demand against effective municipal drainage flow throughput."},
+        "precip_ratio":           {"label": "Precipitation Ratio (24h / 72h)",               "category": "Hydrology & Storm",     "unit": "ratio",         "desc": "Ratio approaching 1.0 indicates sudden extreme cloudburst exceeding absorption buffers."},
+        "rainfall_24h":           {"label": "24-Hour Acute Rainfall (Open-Meteo)",           "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Primary driver of surface inundation volumes and instantaneous channel overload."},
+        "ponding_hazard":         {"label": "Depression Storage Ponding Hazard",             "category": "Hydrology & Storm",     "unit": "score [0-100]", "desc": "Compound metric coupling acute rainfall intensity against micro-topographic depressions."},
+        "rainfall_1h":            {"label": "1-Hour Flash Rainfall Burst",                   "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Immediate sub-hourly precipitation intensity driving flash urban underpass inundation."},
+        "rainfall_3h":            {"label": "3-Hour Intensive Inundation Rate",              "category": "Hydrology & Storm",     "unit": "mm",            "desc": "Mid-duration sustained storm cell intensity overwhelming local retention basins."},
+        "soil_moisture":          {"label": "Volumetric Soil Saturation",                    "category": "Hydrology & Storm",     "unit": "m3/m3",         "desc": "Pre-storm subsurface moisture fraction; values >0.70 mean zero remaining infiltration capacity."},
+        "water_level":            {"label": "Surface Water Gauge Stage",                     "category": "Hydrology & Storm",     "unit": "meters",        "desc": "Baseline river or canal stage height relative to bankfull discharge capacity."},
+
+        # 2. Urban Infrastructure
+        "drainage_capacity":      {"label": "Storm Sewer Flow Capacity",                      "category": "Urban Infrastructure",  "unit": "m3/s",          "desc": "Operational throughput of municipal pumping stations and gravity outflow canals."},
+        "urbanization_index":     {"label": "Urbanization & Concrete Index",                 "category": "Urban Infrastructure",  "unit": "score [1-10]",  "desc": "Dense urban concrete eliminates infiltration, multiplying surface runoff volume by up to 5x."},
+        "infrastructure_decay":   {"label": "Drainage Siltation & Sluice Decay",             "category": "Urban Infrastructure",  "unit": "index [0-1]",   "desc": "Degradation factor reducing drainage efficiency due to sediment buildup and blocked grates."},
+        "disaster_unpreparedness":{"label": "Civic Preparedness Deficit",                    "category": "Urban Infrastructure",  "unit": "score [0-100]", "desc": "Absence of pre-deployed emergency dewatering pumps, retention basins, and sandbag defense lines."},
+        "impervious_surface_ratio":{"label": "Impervious Surface Fraction",                  "category": "Urban Infrastructure",  "unit": "fraction [0-1]","desc": "Fraction of ground covered by paved asphalt, concrete, and building footprints."},
+        "distance_to_drain":      {"label": "Distance to Stormwater Drain",                  "category": "Urban Infrastructure",  "unit": "meters",        "desc": "Overland flow distance to nearest municipal intake culvert or engineered conduit."},
+        "drainage_density":       {"label": "Drainage Network Density",                      "category": "Urban Infrastructure",  "unit": "km/km2",        "desc": "Total linear length of drainage channels and canals per square kilometer of catchment area."},
+        "land_use_land_cover":    {"label": "Land Use / Land Cover (LULC)",                  "category": "Urban Infrastructure",  "unit": "class [1-5]",   "desc": "Hydrological classification ranging from open water (1), forest (2), to high-density commercial core (5)."},
+
+        # 3. Topography & Terrain
+        "slope":                  {"label": "Terrain Slope and Incline",                      "category": "Topography & Terrain",  "unit": "degrees",       "desc": "Slopes below 1.5 degrees prevent natural gravity drainage, causing storm runoff stagnation."},
+        "elevation":              {"label": "Digital Elevation (Copernicus DEM)",             "category": "Topography & Terrain",  "unit": "meters",        "desc": "Dominant global predictor: low-lying coastal and riverine basins suffer exponential flood risk."},
+        "twi":                    {"label": "Topographic Wetness Index (TWI)",                "category": "Topography & Terrain",  "unit": "index",         "desc": "Physical index of steady-state hydrologic wetness based on contributing upslope catchment area."},
+        "flow_accumulation":      {"label": "Upstream Catchment Flow Accumulation",          "category": "Topography & Terrain",  "unit": "km2",           "desc": "Cumulative upstream drainage area draining through each local topographic cell."},
+        "distance_to_river":      {"label": "Distance to River / Stream Channel",            "category": "Topography & Terrain",  "unit": "meters",        "desc": "Proximity to primary river banks and fluvial overflow inundation zones."},
+
+        # 4. Spectral & Canopy
+        "ndwi":                   {"label": "Normalized Difference Water Index (Sentinel-2)", "category": "Spectral & Canopy",    "unit": "index [-1,1]",  "desc": "Values above 0.18 indicate pre-existing open water surfaces and saturated mudflats."},
+        "water_contrast":         {"label": "Sentinel-2 Water Spectral Contrast",            "category": "Spectral & Canopy",    "unit": "ratio",         "desc": "Spectral contrast ratio separating turbid standing floodwaters from urban surfaces."},
+        "ndvi":                   {"label": "Normalized Difference Vegetation Index",         "category": "Spectral & Canopy",    "unit": "index [-1,1]",  "desc": "Dense vegetation canopy and root systems intercept runoff; values below 0.2 indicate bare earth."}
     }
 
     features_list = []
@@ -681,20 +1284,29 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
     Phase 5 Multi-Hazard Alert Aggregation Engine:
     Returns dynamic real-time flood, cyclone, and compound coastal alerts across all monitored
     stations and the North Indian Ocean (Bay of Bengal & Arabian Sea) basin.
+    Caps output to at most 10 total items (up to 5 recent/active Flood items + up to 5 Cyclone/Coastal items).
     Supports optional `?hazard_type=FLOOD|CYCLONE|COMPOUND|ALL` filtering.
     """
     stations = get_all_stations()
-    alerts: List[ActiveAlertItem] = []
+    flood_alerts: List[ActiveAlertItem] = []
+    cyclone_alerts: List[ActiveAlertItem] = []
     now_iso = datetime.now().isoformat()
     seen_locations = set()
 
-    # 1. Query persistent active alerts from SQLite audit ledger
+    # 1. Query persistent recent & active flood alerts (last 24 hours, non-test) from SQLite audit ledger (up to 5)
     try:
-        db_alerts = get_alerts_audit_log(limit=8)
+        db_alerts = get_alerts_audit_log(
+            limit=5,
+            max_age_hours=24,
+            only_active=True,
+            exclude_test_rows=True,
+        )
         for da in db_alerts:
+            if len(flood_alerts) >= 5:
+                break
             if da["status"] == "ACTIVE" and da["location"] not in seen_locations:
                 seen_locations.add(da["location"])
-                alerts.append(ActiveAlertItem(
+                flood_alerts.append(ActiveAlertItem(
                     id=da["id"],
                     location=da["location"],
                     latitude=da.get("latitude") or 19.295,
@@ -719,18 +1331,28 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
     except Exception as e:
         print(f"Error querying active alerts from DB: {e}")
 
-    for s in stations:
-        if s.name in seen_locations:
-            continue
-        if s.prob >= ALERT_THRESHOLD:
+    # 2. Fill remaining Flood slots (up to 5 total) from live monitored flood stations sorted by live risk & 24h rain
+    if stations and len(flood_alerts) < 5:
+        sorted_stations = sorted(stations, key=lambda x: (x.prob, x.r24, x.r72), reverse=True)
+        for s in sorted_stations:
+            if len(flood_alerts) >= 5:
+                break
+            if s.name in seen_locations:
+                continue
             seen_locations.add(s.name)
-            tier = "CRITICAL_EMERGENCY" if s.prob >= 80.0 else ("HIGH_WARNING" if s.prob >= 65.0 else "MODERATE_WATCH")
-            est_depth = round(max(0.1, (s.prob - 40.0) * 1.5), 1)
-            headline = f"Flood Risk Threshold Breached ({s.prob}%) in {s.name}"
-            action = "Deploy auxiliary dewatering pumps and alert low-lying areas" if s.prob >= 65.0 else "Maintain active drain monitoring and clearance"
+            if s.prob >= ALERT_THRESHOLD:
+                tier = "CRITICAL_EMERGENCY" if s.prob >= 80.0 else ("HIGH_WARNING" if s.prob >= 65.0 else "MODERATE_WATCH")
+                est_depth = round(max(0.1, (s.prob - 40.0) * 1.5), 1)
+                headline = f"Flood Risk Threshold Breached ({s.prob}%) in {s.name}"
+                action = "Deploy auxiliary dewatering pumps and alert low-lying areas." if s.prob >= 65.0 else "Maintain active drain monitoring and clearance."
+            else:
+                tier = "MODERATE_WATCH" if s.prob >= 30.0 else "NORMAL_WATCH"
+                est_depth = round(float(getattr(s, "inundationDepthMeters", 0.0) or 0.0) * 100.0, 1)
+                headline = f"Live Hydrological Watch: {s.name} ({s.prob}% Flood Risk)"
+                action = f"Live 24h rainfall {s.r24} mm (72h: {s.r72} mm). Routine municipal monitoring active across storm sewers."
 
-            alerts.append(ActiveAlertItem(
-                id=f"alert-{s.name.lower().replace(' ', '-')}-{int(s.prob)}",
+            flood_alerts.append(ActiveAlertItem(
+                id=f"flood-live-{s.name.lower().replace(' ', '-')}-{int(s.prob)}",
                 location=s.name,
                 latitude=s.lat,
                 longitude=s.lng,
@@ -746,34 +1368,16 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
                 hazardType="FLOOD"
             ))
 
-    # If no flood stations exceed 50% right now, provide baseline hydrological advisory watch
-    if not alerts and stations:
-        top_s = max(stations, key=lambda x: x.prob)
-        alerts.append(ActiveAlertItem(
-            id=f"advisory-{top_s.name.lower().replace(' ', '-')}",
-            location=top_s.name,
-            latitude=top_s.lat,
-            longitude=top_s.lng,
-            probability=top_s.prob,
-            riskLevel=top_s.level,
-            alertTier="NORMAL_WATCH",
-            headline=f"Environmental Watch: Baseline Hydrology Active ({top_s.prob}%)",
-            actionRequired="Routine municipal monitoring active across storm sewers.",
-            rainfall24h=top_s.r24,
-            rainfall72h=top_s.r72,
-            waterDepthEstCm=0.0,
-            timestamp=now_iso,
-            hazardType="FLOOD"
-        ))
-
-    # Integrate Live North Indian Ocean Cyclone & Maritime Coastal Observatory Alerts
+    # 3. Integrate up to 5 Live North Indian Ocean Cyclone & Maritime Coastal Observatory Alerts
     try:
         nio_status = get_active_nio_cyclones_status(force_refresh=False)
         if nio_status.activeCyclones:
             for cyc in nio_status.activeCyclones:
+                if len(cyclone_alerts) >= 5:
+                    break
                 wind_prob_proxy = round(min(99.0, max(55.0, (cyc.maxSustainedWindKmh / 160.0) * 100.0)), 1)
                 c_tier = "CRITICAL_EMERGENCY" if cyc.maxSustainedWindKt >= 64 else "HIGH_WARNING"
-                alerts.append(ActiveAlertItem(
+                cyclone_alerts.append(ActiveAlertItem(
                     id=f"cyclone-active-{cyc.id}",
                     location=f"{cyc.nearestCoastalReference} ({cyc.basin})",
                     latitude=cyc.currentLatitude,
@@ -792,34 +1396,44 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
                     windSpeedKmh=cyc.maxSustainedWindKmh,
                     centralPressureHpa=cyc.minCentralPressureHpa
                 ))
-        elif nio_status.coastalStationsTelemetry:
-            top_maritime = max(nio_status.coastalStationsTelemetry, key=lambda x: x.windSpeedKmh)
-            m_prob = round(min(85.0, max(12.0, (top_maritime.windSpeedKmh / 90.0) * 100.0)), 1)
-            alerts.append(ActiveAlertItem(
-                id=f"maritime-watch-{top_maritime.stationName.split(',')[0].lower().replace(' ', '-')}",
-                location=f"{top_maritime.stationName} ({top_maritime.basin})",
-                latitude=top_maritime.latitude,
-                longitude=top_maritime.longitude,
-                probability=m_prob,
-                riskLevel="HIGH" if top_maritime.windSpeedKmh >= 50 else "LOW",
-                alertTier="HIGH_WARNING" if top_maritime.windSpeedKmh >= 50 else "NORMAL_WATCH",
-                headline=f"NIO Coastal Maritime Watch: {top_maritime.imdWindStatus} ({top_maritime.windSpeedKmh} km/h)",
-                actionRequired=f"{nio_status.basinHeadline} Surface pressure {top_maritime.surfacePressureHpa} hPa.",
-                rainfall24h=top_maritime.rainfall24hMm,
-                rainfall72h=round(top_maritime.rainfall24hMm * 1.6, 1),
-                waterDepthEstCm=0.0,
-                timestamp=now_iso,
-                hazardType="CYCLONE",
-                imdCategory="LPA" if top_maritime.windSpeedKmh < 31 else "D",
-                windSpeedKmh=top_maritime.windSpeedKmh,
-                centralPressureHpa=top_maritime.surfacePressureHpa
-            ))
+
+        if nio_status.coastalStationsTelemetry and len(cyclone_alerts) < 5:
+            sorted_maritime = sorted(
+                nio_status.coastalStationsTelemetry,
+                key=lambda x: (x.windSpeedKmh, x.rainfall24hMm),
+                reverse=True,
+            )
+            for top_maritime in sorted_maritime:
+                if len(cyclone_alerts) >= 5:
+                    break
+                m_prob = round(min(85.0, max(12.0, (top_maritime.windSpeedKmh / 90.0) * 100.0)), 1)
+                cyclone_alerts.append(ActiveAlertItem(
+                    id=f"maritime-watch-{top_maritime.stationName.split(',')[0].lower().replace(' ', '-').replace('(', '').replace(')', '')}",
+                    location=f"{top_maritime.stationName} ({top_maritime.basin})",
+                    latitude=top_maritime.latitude,
+                    longitude=top_maritime.longitude,
+                    probability=m_prob,
+                    riskLevel="HIGH" if top_maritime.windSpeedKmh >= 50 else "LOW",
+                    alertTier="HIGH_WARNING" if top_maritime.windSpeedKmh >= 50 else "NORMAL_WATCH",
+                    headline=f"NIO Coastal Maritime Watch: {top_maritime.imdWindStatus} ({top_maritime.windSpeedKmh} km/h)",
+                    actionRequired=f"{nio_status.basinHeadline} Surface pressure {top_maritime.surfacePressureHpa} hPa.",
+                    rainfall24h=top_maritime.rainfall24hMm,
+                    rainfall72h=round(top_maritime.rainfall24hMm * 1.6, 1),
+                    waterDepthEstCm=0.0,
+                    timestamp=now_iso,
+                    hazardType="CYCLONE",
+                    imdCategory="LPA" if top_maritime.windSpeedKmh < 31 else "D",
+                    windSpeedKmh=top_maritime.windSpeedKmh,
+                    centralPressureHpa=top_maritime.surfacePressureHpa
+                ))
     except Exception as e:
         print(f"Warning: could not attach cyclone alerts to /api/alerts: {e}")
 
+    alerts: List[ActiveAlertItem] = (flood_alerts[:5] + cyclone_alerts[:5])[:10]
+
     if hazard_type and hazard_type.upper() != "ALL":
         ht = hazard_type.upper()
-        alerts = [a for a in alerts if ht in a.hazardType.upper()]
+        alerts = [a for a in alerts if ht in a.hazardType.upper()][:10]
 
     return AlertsListResponse(
         totalActive=len(alerts),
@@ -832,7 +1446,7 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
 def submit_citizen_report(report: CitizenReportCreate):
     """
     Submits crowdsourced ground flood report from citizens or field responders.
-    Persists report in SQLite database.
+    Persists report in SQLite database and assimilates verified ground-truth into DataOps training store.
     """
     try:
         saved = add_citizen_report(
@@ -845,6 +1459,19 @@ def submit_citizen_report(report: CitizenReportCreate):
             reporter_name=report.reporterName,
             photo_url=report.photoUrl
         )
+        try:
+            from services.dataops_service import assimilate_verified_ground_truth_for_training
+            assimilate_verified_ground_truth_for_training(
+                location=report.location,
+                latitude=report.latitude,
+                longitude=report.longitude,
+                verified_water_depth_cm=report.waterDepthCm,
+                rainfall_24h=max(20.0, report.waterDepthCm * 1.4) if report.waterDepthCm >= 15.0 else 0.0,
+                rainfall_72h=max(45.0, report.waterDepthCm * 2.5) if report.waterDepthCm >= 15.0 else 0.0,
+                verification_source=f"CITIZEN_REPORT:{report.severity}",
+            )
+        except Exception:
+            pass
         return CitizenReportResponse(**saved)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -927,7 +1554,7 @@ def login_user(req: UserLoginRequest):
     )
 
 @app.get("/api/auth/me", response_model=UserResponse)
-def get_current_user_profile(token: str = None):
+def get_current_user_profile(token: Optional[str] = None):
     """Returns profile for active token or guest profile."""
     return UserResponse(
         id=1,
@@ -943,9 +1570,9 @@ def get_geospatial_providers():
 
 @app.get("/api/geospatial/weather")
 def get_live_weather(
-    latitude: float = None,
-    longitude: float = None,
-    location: str = None
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    location: Optional[str] = None
 ):
     """
     Fetches real-time rainfall, temperature, humidity, pressure, and elevation from Open-Meteo.
@@ -997,7 +1624,7 @@ class AuthorityAlertRequest(BaseModel):
 @app.post("/api/geospatial/alert-authority")
 def alert_authority_api(req: AuthorityAlertRequest):
     """Transmits CAP 1.2 compliant distress alert to the designated authority."""
-    return create_authority_emergency_dispatch(req.dict())
+    return create_authority_emergency_dispatch(req.model_dump())
 
 class GroundTruthReport(BaseModel):
     location: str
@@ -1069,20 +1696,25 @@ def acknowledge_alert(alert_id: str, request: CitizenAcknowledgeRequest):
         return record_citizen_acknowledgement(
             alert_id=alert_id,
             citizen_status=request.citizen_status,
-            comments=request.comments,
-            device_id=request.device_id
+            comments=request.comments or "",
+            device_id=request.device_id or "web_citizen_client"
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/alerts/audit-log")
-def get_alerts_audit_ledger(limit: int = 50):
+def get_alerts_audit_ledger(limit: int = 50, max_age_hours: Optional[int] = None, only_active: bool = False):
     """
     Retrieves chronological persistent alert dispatch ledger
     including deduplication events, delivery status, and citizen confirmations.
     """
     try:
-        return get_alerts_audit_log(limit=limit)
+        return get_alerts_audit_log(
+            limit=limit,
+            max_age_hours=max_age_hours,
+            only_active=only_active,
+            exclude_test_rows=True,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1277,8 +1909,241 @@ def query_ndma_imd_sop_rag_endpoint(request: SopRagQueryRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==============================================================================
-# PHASE 7: PRODUCTION MLOPS, DRIFT DETECTION & PROMETHEUS TELEMETRY ENDPOINTS
+class RagTextIngestRequest(BaseModel):
+    title: str
+    content: str
+    sourceUri: Optional[str] = None
+    sourceType: str = "txt"
+    hazardCategory: str = "FLOOD"
+    authority: str = "Ingested Knowledge Source"
+    chunkSize: int = 1200
+    chunkOverlap: int = 180
+
+
+class RagUrlIngestRequest(BaseModel):
+    url: str
+    title: Optional[str] = None
+    hazardCategory: str = "FLOOD"
+    authority: str = "Web Knowledge Source"
+    chunkSize: int = 1200
+    chunkOverlap: int = 180
+
+
+@app.post("/api/rag/ingest/text")
+async def rag_ingest_text_endpoint(req: RagTextIngestRequest):
+    """Ingests raw text/Markdown/CSV/JSON into the RAG registry with deduplication, versioning & FAISS sync."""
+    if not req.content or not req.content.strip():
+        raise HTTPException(status_code=400, detail="Content cannot be empty")
+    try:
+        from services.rag_ingestion import ingest_document_async
+        uri = req.sourceUri or f"manual://{req.title.lower().replace(' ', '_')}"
+        return await ingest_document_async(
+            source=req.content,
+            source_uri=uri,
+            source_type=req.sourceType,
+            title=req.title,
+            hazard_category=req.hazardCategory,
+            authority=req.authority,
+            chunk_size=req.chunkSize,
+            chunk_overlap=req.chunkOverlap,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/rag/ingest/file")
+async def rag_ingest_file_endpoint(
+    file: UploadFile = File(...),
+    title: Optional[str] = Form(None),
+    hazardCategory: str = Form("FLOOD"),
+    authority: str = Form("Uploaded Document"),
+    chunkSize: int = Form(1200),
+    chunkOverlap: int = Form(180),
+):
+    """Ingests uploaded PDF, DOCX, TXT, MD, or CSV files with OCR fallback, versioning & FAISS sync."""
+    try:
+        from services.rag_ingestion import ingest_document_async
+        raw_bytes = await file.read()
+        filename = file.filename or "uploaded_document.txt"
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "txt"
+        return await ingest_document_async(
+            source=raw_bytes,
+            source_uri=f"upload://{filename}",
+            source_type=ext,
+            title=title or filename,
+            hazard_category=hazardCategory,
+            authority=authority,
+            chunk_size=chunkSize,
+            chunk_overlap=chunkOverlap,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/rag/ingest/url")
+async def rag_ingest_url_endpoint(req: RagUrlIngestRequest):
+    """Fetches and ingests clean text from a website or API endpoint with retries & DLQ."""
+    if not req.url or not req.url.strip().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Valid http:// or https:// URL required")
+    try:
+        from services.rag_ingestion import ingest_document_async
+        return await ingest_document_async(
+            source=req.url.strip(),
+            source_uri=req.url.strip(),
+            source_type="web",
+            title=req.title,
+            hazard_category=req.hazardCategory,
+            authority=req.authority,
+            chunk_size=req.chunkSize,
+            chunk_overlap=req.chunkOverlap,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/documents")
+def rag_list_documents_endpoint():
+    """Lists all active ingested RAG documents with versions, SHA-256 hashes, and chunk counts."""
+    from services.rag_ingestion import list_ingested_documents
+    docs = list_ingested_documents()
+    return {"totalDocuments": len(docs), "documents": docs}
+
+
+@app.delete("/api/rag/documents/{doc_id}")
+def rag_delete_document_endpoint(doc_id: str):
+    """Deletes an ingested document and immediately synchronizes the FAISS/Chroma vector index."""
+    from services.rag_ingestion import delete_ingested_document
+    res = delete_ingested_document(doc_id)
+    if res.get("status") == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found")
+    return res
+
+
+@app.get("/api/rag/dlq")
+def rag_get_dlq_endpoint():
+    """Returns failed ingestion jobs captured in the Dead-Letter Queue (DLQ)."""
+    from services.rag_ingestion import get_dead_letter_queue
+    jobs = get_dead_letter_queue()
+    return {"totalFailedJobs": len(jobs), "jobs": jobs}
+
+
+@app.get("/api/rag/storage-status")
+def rag_storage_status_endpoint():
+    """Reports active SQL metadata backend (PostgreSQL/SQLite) and Vector DB (Qdrant/ChromaDB/FAISS)."""
+    from services.rag_ingestion import get_rag_storage_status
+    return get_rag_storage_status()
+
+
+@app.post("/api/rag/backup")
+def rag_backup_endpoint():
+    """Creates a timestamped backup snapshot of ingested RAG documents, chunks, and DLQ."""
+    from services.rag_ingestion import backup_rag_storage
+    return backup_rag_storage()
+
+
+class RagAskRequest(BaseModel):
+    query: str
+    history: Optional[List[Dict[str, str]]] = None
+    sessionId: Optional[str] = None
+    hazardFilter: Optional[str] = None
+    topK: int = 4
+    accessRoles: Optional[List[str]] = None
+    tenantId: Optional[str] = None
+    maxContextTokens: int = 1200
+
+
+def _enforce_rag_rate_limit(request: Request) -> str:
+    """#11 Rate limiting: per-client sliding window (RAG_RATE_LIMIT_PER_MINUTE)."""
+    from services.rag_guard import RAG_RATE_LIMITER
+    client_id = request.client.host if request.client else "anonymous"
+    allowed, retry_after = RAG_RATE_LIMITER.allow(client_id)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded. Retry after {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return client_id
+
+
+@app.post("/api/rag/ask")
+def rag_ask_endpoint(req: RagAskRequest, request: Request):
+    """Hardened #4 Query Processing -> #5 Hybrid Retrieval -> #6 Grounded LLM Generation."""
+    from services.rag_pipeline import generate_grounded_rag_answer
+    client_id = _enforce_rag_rate_limit(request)
+    return generate_grounded_rag_answer(
+        query=req.query,
+        history=req.history,
+        hazard_filter=req.hazardFilter,
+        top_k=req.topK,
+        access_roles=req.accessRoles,
+        tenant_id=req.tenantId,
+        max_context_tokens=req.maxContextTokens,
+        client_id=client_id,
+        session_id=req.sessionId,
+    )
+
+
+@app.post("/api/rag/ask/stream")
+def rag_ask_stream_endpoint(req: RagAskRequest, request: Request):
+    """SSE streaming endpoint for grounded RAG responses."""
+    from services.rag_pipeline import stream_rag_answer
+    client_id = _enforce_rag_rate_limit(request)
+    return StreamingResponse(
+        stream_rag_answer(
+            query=req.query,
+            history=req.history,
+            hazard_filter=req.hazardFilter,
+            top_k=req.topK,
+            access_roles=req.accessRoles,
+            tenant_id=req.tenantId,
+            max_context_tokens=req.maxContextTokens,
+            client_id=client_id,
+        ),
+        media_type="text/event-stream",
+    )
+
+
+@app.get("/api/rag/metrics")
+def rag_metrics_endpoint():
+    """#9/#15 Observability: latency p50/p95, tokens, estimated cost, budget alerts, cache & breaker state."""
+    from services.rag_guard import GEMINI_BREAKER, RAG_METRICS, RAG_RESPONSE_CACHE
+    summary = RAG_METRICS.summary()
+    summary["cacheEntries"] = RAG_RESPONSE_CACHE.size()
+    summary["circuitBreakers"] = GEMINI_BREAKER.state()
+    return summary
+
+
+@app.post("/api/rag/cache/clear")
+def rag_cache_clear_endpoint():
+    """Clears the RAG response cache (e.g. after prompt-template changes)."""
+    from services.rag_guard import RAG_RESPONSE_CACHE
+    return {"status": "CACHE_CLEARED", "entriesRemoved": RAG_RESPONSE_CACHE.clear()}
+
+
+@app.get("/api/rag/evaluate")
+def rag_evaluate_endpoint(topK: int = 3):
+    """#8 Evaluation Framework: runs Golden Dataset and reports Recall@K, MRR, NDCG@K, Faithfulness & Citation Accuracy."""
+    from services.rag_pipeline import evaluate_rag_pipeline
+    return evaluate_rag_pipeline(top_k=topK)
+
+
+@app.get("/api/rag/sessions/{session_id}")
+def rag_get_session_endpoint(session_id: str):
+    """#12 Conversation Management: returns persistent session history and rolling summary."""
+    from services.rag_ingestion import get_conversation_session
+    return get_conversation_session(session_id)
+
+
+@app.delete("/api/rag/sessions/{session_id}")
+def rag_clear_session_endpoint(session_id: str):
+    """#12 Conversation Management: clears a persistent chat session."""
+    from services.rag_ingestion import clear_conversation_session
+    return clear_conversation_session(session_id)
 # ==============================================================================
 
 @app.get("/api/mlops/status")
@@ -1352,21 +2217,20 @@ def prometheus_metrics_exporter():
 @app.get("/api/download/apk")
 def download_apk():
     """
-    Serves the standalone APK or delivers direct portable launcher package.
+    Serves the standalone APK if present locally, otherwise redirects to the
+    latest EAS-built preview APK URL instead of serving a broken shortcut file.
     """
     apk_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mobile", "DisasterRadar.apk")
     if os.path.exists(apk_path):
         from fastapi.responses import FileResponse
         return FileResponse(apk_path, media_type="application/vnd.android.package-archive", filename="DisasterRadar.apk")
-    
-    # Direct portable desktop shortcut
-    content = "[InternetShortcut]\nURL=http://localhost:5173/\nIconIndex=0\n"
-    from fastapi.responses import Response
-    return Response(
-        content=content,
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": "attachment; filename=DisasterRadar-App.url"}
+
+    from fastapi.responses import RedirectResponse
+    apk_url = os.getenv(
+        "APK_DOWNLOAD_URL",
+        "https://expo.dev/artifacts/eas/DqvWsKkwzWMpD1B3WpSy7nT-FP0cPEIYbe3HuiGbYlQ.apk",
     )
+    return RedirectResponse(url=apk_url, status_code=302)
 
 @app.get("/api/download/app-package")
 def download_app_package():
@@ -1411,6 +2275,114 @@ def get_circuit_breaker_telemetry():
     Phase 4: Returns real-time health, trip statistics, and fallback telemetry across external APIs.
     """
     return get_all_circuit_breaker_statuses()
+
+
+# =========================================================================
+# DATAOPS PIPELINE, DATA QUALITY & VALIDATION ENDPOINTS
+# =========================================================================
+
+@app.get("/api/dataops/status")
+def get_dataops_status_endpoint(limit: int = 20):
+    """
+    Returns unified DataOps observability status:
+    - 25-feature schema inventory & bounds
+    - Runtime validation, repair, deduplication, and freshness counters
+    - Circuit breaker state machine status
+    - Recent data quality logs & pipeline execution runs
+    """
+    from services.dataops_service import get_dataops_pipeline_status
+    return get_dataops_pipeline_status(limit=limit)
+
+
+@app.post("/api/dataops/validate")
+def validate_dataops_features_endpoint(input_data: PredictionInput, strict: bool = False):
+    """
+    Validates a PredictionInput payload through the DataOps 25-feature gate.
+    Returns the sanitized 25-feature vector, quality score, completeness ratio,
+    imputations applied, and deduplication status.
+    """
+    try:
+        from services.dataops_service import validate_and_sanitize_25_features
+        clean_features, report = validate_and_sanitize_25_features(
+            input_data,
+            strict_mode=strict,
+            persist_audit=True,
+            stage="API_DATAOPS_VALIDATE",
+        )
+        return {
+            "status": report["quality_status"],
+            "features_25": clean_features,
+            "quality_report": report,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/dataops/run-pipeline")
+def trigger_dataops_ingestion_pipeline_endpoint():
+    """
+    Triggers an immediate DataOps environmental ingestion, 25-feature validation,
+    deduplication, and persistence run across all monitored stations.
+    """
+    from services.dataops_service import run_dataops_ingestion_pipeline
+    return run_dataops_ingestion_pipeline(trigger_source="MANUAL_API_TRIGGER")
+
+
+@app.get("/api/dataops/quality-logs")
+def list_dataops_quality_logs_endpoint(limit: int = 50):
+    """Returns persistent DataOps data quality evaluation logs from SQLite."""
+    from services.database import get_data_quality_logs
+    logs = get_data_quality_logs(limit=limit)
+    return {"total": len(logs), "logs": logs}
+
+
+@app.get("/api/dataops/pipeline-runs")
+def list_dataops_pipeline_runs_endpoint(limit: int = 50):
+    """Returns persistent DataOps pipeline execution runs from SQLite."""
+    from services.database import get_pipeline_execution_logs
+    runs = get_pipeline_execution_logs(limit=limit)
+    return {"total": len(runs), "runs": runs}
+
+
+class CuratedGroundTruthRequest(BaseModel):
+    location: str
+    latitude: float
+    longitude: float
+    verifiedWaterDepthCm: float
+    rainfall24h: float = 0.0
+    rainfall72h: float = 0.0
+    elevation: float = 15.0
+    verificationSource: str = "VERIFIED_FIELD_OBSERVATION"
+
+
+@app.post("/api/dataops/curated-ground-truth")
+def create_curated_ground_truth_endpoint(req: CuratedGroundTruthRequest):
+    """
+    Assimilates a verified ground-truth flood outcome with a validated 25-feature vector
+    into the supervised training store (`curated_ground_truth_training`).
+    """
+    from services.dataops_service import assimilate_verified_ground_truth_for_training
+    return assimilate_verified_ground_truth_for_training(
+        location=req.location,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        verified_water_depth_cm=req.verifiedWaterDepthCm,
+        rainfall_24h=req.rainfall24h,
+        rainfall_72h=req.rainfall72h,
+        elevation=req.elevation,
+        verification_source=req.verificationSource,
+    )
+
+
+@app.get("/api/dataops/curated-ground-truth")
+def list_curated_ground_truth_endpoint(limit: int = 50):
+    """Returns curated, verified ground-truth labelled 25-feature samples for supervised retraining."""
+    from services.database import get_curated_ground_truth_samples
+    samples = get_curated_ground_truth_samples(limit=limit)
+    return {"total": len(samples), "samples": samples}
+
 
 
 if __name__ == "__main__":

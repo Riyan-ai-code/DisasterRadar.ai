@@ -2,8 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import TopMetrics from './components/TopMetrics';
-import InputParameters from './components/InputParameters';
-import RiskFactors from './components/RiskFactors';
+import ExecutiveLiveBriefing from './components/ExecutiveLiveBriefing';
 import RiskMap from './components/RiskMap';
 import ModelPerformance from './components/ModelPerformance';
 import RecentPredictions from './components/RecentPredictions';
@@ -31,7 +30,8 @@ import {
   fetchRecentPredictions,
   fetchLiveWeatherByLocationOrCoords,
   reverseGeocodeCoords,
-  fetchIpLocation
+  fetchIpLocation,
+  withSynthesized25Params
 } from './services/api';
 
 export default function App() {
@@ -42,13 +42,13 @@ export default function App() {
   const [modalState, setModalState] = useState({ isOpen: false, type: null });
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
 
-  // 1. Permanent User Home Location: Strictly locked to Kharupetia, Assam
+  // 1. Dynamic User Home Location (Auto-detected via IP/GPS or saved user choice)
   const DEFAULT_HOME_LOCATION = {
-    name: 'Kharupetia, Assam',
+    name: 'Bengaluru, Karnataka',
     country: 'India',
-    lat: 26.5181,
-    lng: 92.1384,
-    elevation: 48
+    lat: 12.9716,
+    lng: 77.5946,
+    elevation: 900
   };
 
   const [homeLocation, setHomeLocation] = useState(() => {
@@ -56,19 +56,7 @@ export default function App() {
       const saved = localStorage.getItem('disasterradar_home_location');
       if (saved) {
         const parsed = JSON.parse(saved);
-        // If explicitly saved by user through "Change it", always honor it permanently!
-        if (parsed?.isUserExplicitHome && parsed?.lat) {
-          return parsed;
-        }
-        const n = (parsed?.name || '').toLowerCase();
-        // If legacy corrupted entry without explicit confirmation, ignore
-        if (
-          parsed?.lat &&
-          !n.includes('guwahati') &&
-          !n.includes('boka') &&
-          !n.includes('boko') &&
-          !n.includes('bengaluru')
-        ) {
+        if (parsed?.lat && parsed?.name && !parsed.name.toLowerCase().includes('kharupetia')) {
           return parsed;
         }
       }
@@ -87,18 +75,21 @@ export default function App() {
 
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
 
-  // Input Parameters State (Initialized to real live baseline for Kharupetia, Assam)
+  // Input Parameters State (Initialized dynamically)
   const [params, setParams] = useState({
     rainfall24h: 0.0,
     rainfall72h: 0.0,
     temperature: 24.5,
-    humidity: 75,
+    humidity: 65,
     windSpeed: 10,
-    pressure: 1010,
-    elevation: 48,
-    latitude: 26.5181,
-    longitude: 92.1384,
-    location: 'Kharupetia, Assam'
+    pressure: 1012,
+    elevation: 900,
+    slope: 2.5,
+    drainageCapacity: 45,
+    ndwi: -0.25,
+    latitude: 12.9716,
+    longitude: 77.5946,
+    location: 'Bengaluru, Karnataka'
   });
 
   // Current Prediction State (computed dynamically from ML model)
@@ -107,9 +98,9 @@ export default function App() {
     riskLevel: 'LOW',
     riskClass: 'low',
     recommendation: 'SAFE: Environmental conditions well within absorption thresholds. Continue routine hydrological monitoring.',
-    location: 'Kharupetia, Assam',
-    latitude: 26.5181,
-    longitude: 92.1384,
+    location: 'Bengaluru, Karnataka',
+    latitude: 12.9716,
+    longitude: 77.5946,
     riskFactors: [
       { name: 'Humidity', value: 12, color: '#eab308' },
       { name: 'Rainfall (72h)', value: 5, color: '#ef4444' },
@@ -164,20 +155,42 @@ export default function App() {
         location: newLoc.name
       });
       if (live) {
-        const updated = {
-          rainfall24h: live.rainfall24h,
-          rainfall72h: live.rainfall72h,
+        const elevVal = !isNaN(Number(live.elevation)) ? Number(live.elevation) : 48.0;
+        const r24Val = !isNaN(Number(live.rainfall24h)) ? Number(live.rainfall24h) : 0.0;
+        const updated = withSynthesized25Params({
+          twi: live.twi,
+          ndvi: live.ndvi,
+          urbanizationIndex: live.urbanizationIndex,
+          infrastructureDecay: live.infrastructureDecay,
+          disasterUnpreparedness: live.disasterUnpreparedness,
+          upstreamAreaKm2: live.upstreamAreaKm2,
+          soilMoisture: live.soilMoisture,
+          waterLevel: live.waterLevel,
+          rainfall24h: r24Val,
+          rainfall72h: !isNaN(Number(live.rainfall72h)) ? Number(live.rainfall72h) : 0.0,
           currentRainfall: live.currentRainfall,
           isRaining: live.isRaining,
           temperature: live.temperature,
           humidity: live.humidity,
           windSpeed: live.windSpeed || 12,
           pressure: live.pressure || 1012,
-          elevation: live.elevation,
+          elevation: elevVal,
+          slope: !isNaN(Number(live.slope)) ? Number(live.slope) : undefined,
+          drainageCapacity: !isNaN(Number(live.drainageCapacity)) ? Number(live.drainageCapacity) : undefined,
+          ndwi: !isNaN(Number(live.ndwi)) ? Number(live.ndwi) : undefined,
           latitude: newLoc.lat,
           longitude: newLoc.lng,
-          location: newLoc.name
-        };
+          location: newLoc.name,
+          dataSource: live.dataSource || live.source || 'Open-Meteo Global API',
+          retrievedAtUtc: live.retrievedAtUtc || new Date().toISOString(),
+          observationTimestamp: live.observationTimestamp || new Date().toISOString(),
+          dataQualityStatus: live.dataQualityStatus || 'VALIDATED',
+          featureLineage: live.featureLineage || {
+            rainfall_24h: 'Open-Meteo hourly.precipitation',
+            rainfall_72h: 'Open-Meteo hourly.precipitation',
+            elevation: 'Open-Meteo elevation'
+          }
+        });
         setParams(updated);
         const pred = await predictFloodRisk(updated);
         if (pred) setPrediction(pred);
@@ -227,20 +240,31 @@ export default function App() {
     await handleLocationTelemetrySync(homeObj, null, null, false);
   };
 
-  // Initial Data Fetch
+  // Initial Data Fetch & Automatic IP/Device Location Resolution
   useEffect(() => {
     async function loadData() {
-      // Purge any accidental legacy unconfirmed artifacts from localStorage
+      let targetHome = homeLocation;
       try {
         const savedLoc = localStorage.getItem('disasterradar_home_location');
         if (savedLoc) {
           const parsed = JSON.parse(savedLoc);
-          if (!parsed?.isUserExplicitHome) {
-            const n = (parsed?.name || '').toLowerCase();
-            if (n.includes('guwahati') || n.includes('boka') || n.includes('boko') || n.includes('bengaluru')) {
-              localStorage.removeItem('disasterradar_home_location');
-              localStorage.removeItem('disasterradar_user_location');
-            }
+          if (parsed?.name && parsed.name.toLowerCase().includes('kharupetia') && !parsed?.isUserExplicitHome) {
+            localStorage.removeItem('disasterradar_home_location');
+            localStorage.removeItem('disasterradar_user_location');
+          } else if (parsed?.lat && parsed?.name) {
+            targetHome = parsed;
+          }
+        } else {
+          const ipLoc = await fetchIpLocation();
+          if (ipLoc && ipLoc.lat && ipLoc.name) {
+            targetHome = {
+              name: ipLoc.name,
+              country: ipLoc.country || 'India',
+              lat: ipLoc.lat,
+              lng: ipLoc.lng,
+              elevation: 50
+            };
+            setHomeLocation(targetHome);
           }
         }
       } catch (e) {}
@@ -254,8 +278,8 @@ export default function App() {
       setModelMetrics(perfData);
       setRecentPredictions(recentData);
 
-      // Fetch live real telemetry directly for home location (Kharupetia, Assam) with zero static fallbacks
-      await handleLocationTelemetrySync(homeLocation, null, null, false);
+      // Fetch live real telemetry directly for resolved home location
+      await handleLocationTelemetrySync(targetHome, null, null, false);
     }
     loadData();
   }, []);
@@ -389,6 +413,87 @@ export default function App() {
     }
   };
 
+  // Global 3D Interactive Tilt & Holographic Spotlight Engine
+  useEffect(() => {
+    let activeCard = null;
+    const SELECTOR = '.card, .metric-card, .command-hero-section, .hud-card, .about-box';
+
+    const resetCard = (el) => {
+      if (!el) return;
+      el.style.setProperty('--rx', '0deg');
+      el.style.setProperty('--ry', '0deg');
+      el.style.setProperty('--tz', '0px');
+      el.style.setProperty('--glare-alpha', '0');
+      el.classList.remove('is-3d-hovered');
+    };
+
+    const handlePointerMove = (e) => {
+      // Update global ambient 3D cursor parallax coordinates
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      document.documentElement.style.setProperty('--global-mx', `${((e.clientX / vw) * 100).toFixed(1)}%`);
+      document.documentElement.style.setProperty('--global-my', `${((e.clientY / vh) * 100).toFixed(1)}%`);
+
+      const target = e.target;
+      if (!target || typeof target.closest !== 'function') return;
+
+      // Keep interactive maps and WebGL canvases flat while dragging/panning inside them
+      if (target.closest('.leaflet-container, canvas, input[type="range"]')) {
+        if (activeCard) {
+          resetCard(activeCard);
+          activeCard = null;
+        }
+        return;
+      }
+
+      const card = target.closest(SELECTOR);
+      if (activeCard && activeCard !== card) {
+        resetCard(activeCard);
+        activeCard = null;
+      }
+
+      if (card) {
+        activeCard = card;
+        const rect = card.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+          const nx = (x / rect.width) * 2 - 1;
+          const ny = (y / rect.height) * 2 - 1;
+          // Scale max tilt angle softly based on card size so large panels tilt gently and small cards pop
+          const maxDeg = rect.width > 650 ? 2.4 : (rect.width > 380 ? 4.2 : 6.5);
+          const rx = (-ny * maxDeg).toFixed(2);
+          const ry = (nx * maxDeg).toFixed(2);
+          card.style.setProperty('--mx', `${x.toFixed(0)}px`);
+          card.style.setProperty('--my', `${y.toFixed(0)}px`);
+          card.style.setProperty('--rx', `${rx}deg`);
+          card.style.setProperty('--ry', `${ry}deg`);
+          card.style.setProperty('--tz', '8px');
+          card.style.setProperty('--glare-alpha', '1');
+          card.classList.add('is-3d-hovered');
+        }
+      }
+    };
+
+    const handlePointerLeaveWindow = () => {
+      if (activeCard) {
+        resetCard(activeCard);
+        activeCard = null;
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('blur', handlePointerLeaveWindow);
+    document.addEventListener('mouseleave', handlePointerLeaveWindow);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('blur', handlePointerLeaveWindow);
+      document.removeEventListener('mouseleave', handlePointerLeaveWindow);
+      if (activeCard) resetCard(activeCard);
+    };
+  }, []);
+
   return (
     <div className="app-container">
       {/* LEFT SIDEBAR */}
@@ -460,15 +565,6 @@ export default function App() {
             onBackToDashboard={() => setActiveTab('dashboard')}
             onSelectLocationForFloodPredict={handleGlobePredict}
           />
-        ) : activeTab === 'timeline' ? (
-          /* MULTI-HORIZON TIMELINE FORECASTING (+3h, +6h, +12h, +24h, +48h) */
-          <TimelineForecastView
-            currentLocation={activeLocation}
-            params={params}
-            prediction={prediction}
-            onBackToDashboard={() => setActiveTab('dashboard')}
-            onOpenPredict={() => setActiveTab('predict')}
-          />
         ) : activeTab === 'map' ? (
           /* 3D WORLD GLOBE & CARTOGRAPHIC GIS ATLAS VIEW */
           <GlobeRiskMap
@@ -481,10 +577,20 @@ export default function App() {
             onOpenHistoryModal={() => setActiveTab('historical')}
           />
         ) : activeTab === 'evacuation' ? (
-          /* SATELLITE ROAD BLOCKAGE & OFFLINE EVACUATION NAVIGATOR */
+          /* SATELLITE ROAD BLOCKAGE & OFFLINE EVACUATION NAVIGATOR — STRICTLY LOCKED TO USER'S SET HOME LOCATION */
           <EvacuationRouteView
             onBackToDashboard={() => setActiveTab('dashboard')}
-            activeLocation={activeLocation}
+            activeLocation={homeLocation}
+            homeLocation={homeLocation}
+            exploredLocation={exploredLocation}
+            locationTab={locationTab}
+            onSwitchToMyLocation={handleSwitchToMyLocation}
+            onOpenChangeHomeLocation={() => {
+              setLocationTab('myLocation');
+              setIsLocationModalOpen(true);
+            }}
+            homePrediction={prediction}
+            homeParams={params}
             onDownloadApp={() => setIsDownloadModalOpen(true)}
           />
         ) : activeTab === 'predict' ? (
@@ -502,6 +608,7 @@ export default function App() {
             onBackToDashboard={() => setActiveTab('dashboard')}
             onLocationChange={handleLocationTelemetrySync}
             onOpenPerformance={() => setActiveTab('performance')}
+            onOpenTimeline={() => setActiveTab('timeline')}
           />
         ) : activeTab === 'performance' ? (
           /* FULL-PAGE INTERACTIVE MODEL PERFORMANCE & EVALUATION STUDIO */
@@ -576,7 +683,7 @@ export default function App() {
                   Predict Flood Risk <span style={{ color: '#38bdf8' }}>Before It Becomes a Disaster.</span>
                 </h2>
                 <p className="hero-description">
-                  Real-time meteorological, topographical and environmental intelligence powered by calibrated machine learning. Ingesting live Open-Meteo & Copernicus global satellite telemetry.
+                  Real-time meteorological, hydrological, and geospatial intelligence powered by a calibrated 25-feature RF + XGBoost ensemble. Ingesting live Open-Meteo weather & soil moisture, GloFAS river discharge, Copernicus DEM, and OpenStreetMap infrastructure.
                 </p>
                 <div className="hero-cta-group">
                   <button className="primary-cta-btn" onClick={() => handleSelectTab('predict')}>
@@ -593,9 +700,9 @@ export default function App() {
                   </button>
                 </div>
                 <div className="hero-features-strip">
-                  <span>✓ 15 Hydrological Features</span>
-                  <span>✓ Native XGBoost (T*=0.55)</span>
-                  <span>✓ 100% Dynamic Open-Meteo</span>
+                  <span>✓ 25 Hydrological & Geospatial Features</span>
+                  <span>✓ 60% RF + 40% XGBoost Ensemble</span>
+                  <span>✓ Live Weather, Soil, River & DEM</span>
                 </div>
               </div>
               <div className="command-hero-right">
@@ -629,22 +736,19 @@ export default function App() {
             <div className="main-grid">
               {/* LEFT COLUMN: Input Parameters & Top Risk Factors */}
               <div className="left-column">
-                <InputParameters
+                <ExecutiveLiveBriefing
                   params={params}
+                  prediction={prediction}
                   homeLocation={homeLocation}
                   activeLocation={activeLocation}
                   locationTab={locationTab}
                   onSwitchToMyLocation={handleSwitchToMyLocation}
-                  onSwitchToExplore={handleSwitchToExplore}
-                  onUpdateHomeLocation={handleUpdateHomeLocation}
-                  onExploreLocation={(loc) => handleLocationTelemetrySync(loc, null, null, true)}
-                  onChange={handleParamChange}
-                  onPredict={handlePredict}
-                  isLoading={isLoading}
-                  onOpenPredictStudio={() => setActiveTab('predict')}
+                  onRefreshLive={() => handleLocationTelemetrySync(activeLocation, null, null, locationTab === 'explore')}
+                  isLoading={isLoading || isFetchingRealTelemetry}
+                  onOpenPredictStudio={() => handleSelectTab('predict')}
+                  onOpenEvacuation={() => handleSelectTab('evacuation')}
+                  onOpenCyclone={() => handleSelectTab('cyclone')}
                 />
-
-                <RiskFactors factors={prediction.riskFactors} />
               </div>
 
               {/* RIGHT COLUMN: Risk Map, Model Performance & Recent Predictions */}

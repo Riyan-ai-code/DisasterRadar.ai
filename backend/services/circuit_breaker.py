@@ -125,6 +125,18 @@ CIRCUIT_BREAKERS: Dict[str, CircuitBreaker] = {
         failure_threshold=3,
         recovery_timeout_sec=20.0,
         expected_timeout_sec=3.0
+    ),
+    "nasa_power_satellite": CircuitBreaker(
+        name="nasa_power_satellite",
+        failure_threshold=3,
+        recovery_timeout_sec=30.0,
+        expected_timeout_sec=4.0
+    ),
+    "gdacs_cyclone_feed": CircuitBreaker(
+        name="gdacs_cyclone_feed",
+        failure_threshold=3,
+        recovery_timeout_sec=45.0,
+        expected_timeout_sec=4.0
     )
 }
 

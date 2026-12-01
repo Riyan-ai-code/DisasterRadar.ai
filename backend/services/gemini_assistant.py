@@ -6,7 +6,12 @@ from typing import Dict, Any, List, Optional
 from config import settings
 from services.nlp_rag_engine import retrieve_sop_knowledge_rag
 
-from services.geospatial_api import geocode_place_name, get_live_weather_by_location_or_coords
+from services.geospatial_api import (
+    geocode_place_name,
+    get_live_weather_by_location_or_coords,
+    scrape_actual_high_shelters,
+    scrape_nearest_authorities
+)
 from services.ensemble_predictor import predict_flood_risk_ensemble
 from models.schemas import PredictionInput
 
@@ -238,13 +243,25 @@ def query_gemini_assistant(
     3. Google Gemini multi-model fallback chain
     4. Conversational hydrodynamic reasoning engine fallback
     """
-    from dotenv import load_dotenv
-    load_dotenv(override=True)
-    key = api_key or os.environ.get("GEMINI_API_KEY") or settings.GEMINI_API_KEY
+    key = api_key or settings.GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY")
     
     t = dict(telemetry) if telemetry else {}
     
-    # Check strict domain guardrail: refuse code generation or non-disaster tasks
+    # Check strict domain guardrail & #10 Prompt-Injection Gate
+    from services.rag_guard import detect_prompt_injection, redact_pii, sanitize_retrieved_context
+    from services.rag_pipeline import multi_query_retrieve
+
+    if detect_prompt_injection(prompt)["detected"]:
+        return {
+            "source": "rag_security_guardrail",
+            "model": "Security Guardrail (Prompt Injection Blocked)",
+            "response": "This request was blocked because it appears to contain instructions targeting the assistant itself. Please rephrase your disaster-related question.",
+            "status": "blocked_prompt_injection",
+            "telemetry": t,
+        }
+
+    prompt, _ = redact_pii(prompt)
+
     if is_off_topic_query(prompt):
         return {
             "source": "domain_guardrail",
@@ -312,47 +329,81 @@ def query_gemini_assistant(
     r24 = t.get("rainfall24h", 0.0)
     r72 = t.get("rainfall72h", 0.0)
     risk = t.get("riskLevel", "LOW")
-    prob = t.get("probability", 15.0)
+    prob = t.get("probability", 0.0)
     elev = t.get("elevation", 50.0)
     w_cond = t.get("weatherCondition", "Clear / Dry")
     temp = t.get("temperature", 25.0)
+    lat_val = float(t.get("latitude", 12.9716) or 12.9716)
+    lng_val = float(t.get("longitude", 77.5946) or 77.5946)
+
+    # 2. Multi-Source RAG Retrieval (#4 Query Rewriting + #5 Hybrid Qdrant/BM25 RRF + #7 CRAG):
+    norm_hist = [
+        {"role": ("user" if m.get("sender") == "user" else "assistant"), "content": m.get("text", "")}
+        for m in (history or [])[-6:]
+        if m.get("text")
+    ]
+    rag_context = multi_query_retrieve(query=prompt, history=norm_hist or None, top_k=3)
+    retrieved_sops = rag_context.get("retrievedDocuments", [])
+
+    sop_rag_block = ""
+    if retrieved_sops:
+        sop_lines = []
+        for doc in retrieved_sops:
+            directives_str, _ = sanitize_retrieved_context(" | ".join(doc.get("officialDirectives", [])[:2]))
+            sop_lines.append(
+                f"- Source ({doc['manualTitle']}): {directives_str}"
+            )
+        sop_rag_block = "\nExtracted Disaster Knowledge Context:\n" + "\n".join(sop_lines)
+
+    # Source B: Live Geospatial High-Ground Shelter RAG Retrieval (when user asks about evacuation/shelters/routes)
+    shelter_rag_block = ""
+    shelter_footer = ""
+    if any(k in prompt.lower() for k in ["evacuat", "shelter", "where to go", "safe place", "hospital", "school", "route", "rescue", "escape", "high ground"]):
+        try:
+            shelters = scrape_actual_high_shelters(latitude=lat_val, longitude=lng_val, location_name=loc)[:3]
+            if shelters:
+                s_lines = [
+                    f"- {s.get('name')} ({s.get('type', 'Relief Shelter')}, Elevation: {s.get('elevation', elev)}m MSL, Capacity: {s.get('capacity', 500)})"
+                    for s in shelters
+                ]
+                shelter_rag_block = f"\nRetrieved Verified High-Ground Shelters Near {loc} (OpenStreetMap + Copernicus DEM):\n" + "\n".join(s_lines)
+                shelter_footer = (
+                    f"\n\n🏥 **Nearest Verified High-Ground Shelters ({loc}):**\n"
+                    + "\n".join([f"• **{s.get('name')}** — `{s.get('elevation', elev)}m MSL` ({s.get('type', 'Safe Shelter')})" for s in shelters])
+                )
+        except Exception:
+            pass
 
     context_str = f"""Active Hydrological Telemetry for {loc}:
+- Coordinates: {lat_val:.4f}°N, {lng_val:.4f}°E
 - Weather: {w_cond}, Temperature: {temp}°C
 - 24h Rainfall: {r24} mm | 72h Accumulation: {r72} mm
 - Elevation: {elev} meters above sea level
 - Super-Stack AI Flood Risk: {risk} ({prob}% Inundation Probability)
+{sop_rag_block}
+{shelter_rag_block}
+
+Instructions: Answer the user's question directly, naturally, and clearly using the extracted disaster knowledge context, verified high-ground shelters (if present), and live hydrological telemetry above. Do NOT print internal chunk IDs, hashes, or raw database codes (such as INGEST-... or ::v1::c...) in your answer.
 
 User Prompt: {prompt}"""
-
-    # Retrieve top matching NDMA/IMD SOP documents via Phase 6 RAG engine
-    rag_context = retrieve_sop_knowledge_rag(query=prompt, top_k=2, telemetry=telemetry)
-    retrieved_sops = rag_context.get("retrievedDocuments", [])
-    sop_citation_footer = ""
-    if retrieved_sops:
-        top_sop = retrieved_sops[0]
-        sop_citation_footer = (
-            f"\n\n---\n📚 **Grounded NDMA/IMD SOP Citation (`{top_sop['docId']}` — {top_sop['sectionRef']}):**\n"
-            f"> *{top_sop['officialDirectives'][0]}*"
-        )
 
     if not key:
         return {
             "source": "hydro_engine_local_rag",
-            "model": "FloodRisk HydroNet 2.0 + NDMA/IMD SOP RAG",
-            "response": generate_local_hydro_response(prompt, telemetry) + sop_citation_footer,
+            "model": "FloodRisk HydroNet 2.0 + Multi-Source RAG (NDMA SOPs + OSM Shelters)",
+            "response": generate_local_hydro_response(prompt, t) + shelter_footer,
             "retrievedSops": retrieved_sops,
             "status": "success",
-            "telemetry": telemetry,
-            "note": "Running via embedded hydrodynamic reasoning + NDMA/IMD SOP Knowledge RAG engine. Configure GEMINI_API_KEY to activate live Google Gemini."
+            "telemetry": t,
+            "note": "Running via embedded hydrodynamic reasoning + Multi-Source RAG engine."
         }
 
     # Model priority sequence
     candidate_models = [
-        os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-1.5-flash-latest"
+        settings.GEMINI_MODEL or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash",
     ]
     seen = set()
     candidate_models = [m for m in candidate_models if not (m in seen or seen.add(m))]
@@ -379,8 +430,8 @@ User Prompt: {prompt}"""
         },
         "contents": contents,
         "generationConfig": {
-            "temperature": 0.5,
-            "maxOutputTokens": 1024,
+            "temperature": 0.4,
+            "maxOutputTokens": 2048,
             "topP": 0.95
         }
     }
@@ -402,10 +453,12 @@ User Prompt: {prompt}"""
                 if candidates and "content" in candidates[0]:
                     parts = candidates[0]["content"].get("parts", [])
                     if parts and "text" in parts[0]:
+                        resp_text = "".join(p.get("text", "") for p in parts)
                         return {
-                            "source": "gemini_api",
-                            "model": f"Google Gemini {clean_model} (Live)",
-                            "response": parts[0]["text"],
+                            "source": "gemini_rag_api",
+                            "model": f"Google Gemini {clean_model} + Multi-Source RAG",
+                            "response": resp_text,
+                            "retrievedSops": retrieved_sops,
                             "status": "success",
                             "telemetry": t
                         }
@@ -414,11 +467,12 @@ User Prompt: {prompt}"""
             last_error = f"{clean_model} exception: {str(e)}"
             continue
 
-    # Fallback to local hydro reasoning if all models fail
+    # Fallback to local hydro reasoning + RAG if all models fail
     return {
-        "source": "hydro_engine_fallback",
-        "model": "FloodRisk HydroNet 2.0 (Fallback)",
-        "response": generate_local_hydro_response(prompt, t),
+        "source": "hydro_engine_fallback_rag",
+        "model": "FloodRisk HydroNet 2.0 + Multi-Source RAG (Fallback)",
+        "response": generate_local_hydro_response(prompt, t) + shelter_footer,
+        "retrievedSops": retrieved_sops,
         "status": "fallback",
         "telemetry": t,
         "error_detail": last_error

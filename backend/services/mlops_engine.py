@@ -22,23 +22,33 @@ from services.database import get_citizen_reports, get_prediction_audit_log
 
 _PROCESS_START_TIME = time.time()
 
-# Reference baseline distribution statistics from the 1.02M MODIS & Copernicus training manifold
+# Reference baseline distribution statistics from the 1.02M MODIS & Copernicus 25-feature training manifold
 TRAINING_REFERENCE_FEATURES: List[Dict[str, Any]] = [
-    {"feature": "elevation", "category": "Topographical", "unit": "m", "refMean": 42.5, "refStd": 28.0, "basePsi": 0.032, "baseKs": 0.041},
-    {"feature": "rainfall_24h", "category": "Meteorological", "unit": "mm", "refMean": 64.0, "refStd": 48.0, "basePsi": 0.058, "baseKs": 0.064},
     {"feature": "rainfall_72h", "category": "Meteorological", "unit": "mm", "refMean": 142.0, "refStd": 95.0, "basePsi": 0.064, "baseKs": 0.071},
-    {"feature": "ndwi", "category": "Satellite / Spectral", "unit": "index", "refMean": 0.14, "refStd": 0.18, "basePsi": 0.044, "baseKs": 0.052},
-    {"feature": "ndvi", "category": "Satellite / Spectral", "unit": "index", "refMean": 0.38, "refStd": 0.21, "basePsi": 0.039, "baseKs": 0.047},
-    {"feature": "ponding_hazard", "category": "Derived / Hydrologic", "unit": "score", "refMean": 38.2, "refStd": 22.5, "basePsi": 0.051, "baseKs": 0.059},
-    {"feature": "precip_ratio", "category": "Derived / Hydrologic", "unit": "ratio", "refMean": 0.45, "refStd": 0.19, "basePsi": 0.048, "baseKs": 0.055},
-    {"feature": "twi", "category": "Topographical", "unit": "index", "refMean": 11.4, "refStd": 3.8, "basePsi": 0.029, "baseKs": 0.036},
-    {"feature": "slope", "category": "Topographical", "unit": "deg", "refMean": 2.8, "refStd": 2.1, "basePsi": 0.024, "baseKs": 0.031},
-    {"feature": "drainage_capacity", "category": "Anthropogenic / Urban", "unit": "m3/s", "refMean": 52.0, "refStd": 18.5, "basePsi": 0.041, "baseKs": 0.049},
     {"feature": "drainage_stress", "category": "Anthropogenic / Urban", "unit": "ratio", "refMean": 0.49, "refStd": 0.24, "basePsi": 0.053, "baseKs": 0.062},
-    {"feature": "urbanization_index", "category": "Anthropogenic / Urban", "unit": "fraction", "refMean": 0.62, "refStd": 0.22, "basePsi": 0.035, "baseKs": 0.043},
-    {"feature": "infrastructure_decay", "category": "Anthropogenic / Urban", "unit": "index", "refMean": 0.34, "refStd": 0.16, "basePsi": 0.031, "baseKs": 0.038},
-    {"feature": "disaster_unpreparedness", "category": "Anthropogenic / Urban", "unit": "score", "refMean": 41.0, "refStd": 19.0, "basePsi": 0.028, "baseKs": 0.035},
-    {"feature": "water_contrast", "category": "Satellite / Spectral", "unit": "ratio", "refMean": 1.28, "refStd": 0.42, "basePsi": 0.037, "baseKs": 0.044},
+    {"feature": "precip_ratio", "category": "Derived / Hydrologic", "unit": "ratio", "refMean": 0.45, "refStd": 0.19, "basePsi": 0.048, "baseKs": 0.055},
+    {"feature": "rainfall_24h", "category": "Meteorological", "unit": "mm", "refMean": 64.0, "refStd": 48.0, "basePsi": 0.058, "baseKs": 0.064},
+    {"feature": "ponding_hazard", "category": "Derived / Hydrologic", "unit": "score", "refMean": 38.2, "refStd": 22.5, "basePsi": 0.051, "baseKs": 0.059},
+    {"feature": "rainfall_1h", "category": "Meteorological", "unit": "mm", "refMean": 14.5, "refStd": 11.2, "basePsi": 0.049, "baseKs": 0.057},
+    {"feature": "rainfall_3h", "category": "Meteorological", "unit": "mm", "refMean": 28.4, "refStd": 21.0, "basePsi": 0.052, "baseKs": 0.060},
+    {"feature": "soil_moisture", "category": "Derived / Hydrologic", "unit": "m3/m3", "refMean": 0.42, "refStd": 0.18, "basePsi": 0.046, "baseKs": 0.054},
+    {"feature": "water_level", "category": "Derived / Hydrologic", "unit": "m", "refMean": 1.85, "refStd": 0.92, "basePsi": 0.043, "baseKs": 0.051},
+    {"feature": "drainage_capacity", "category": "Anthropogenic / Urban", "unit": "m3/s", "refMean": 5.2, "refStd": 1.85, "basePsi": 0.041, "baseKs": 0.049},
+    {"feature": "urbanization_index", "category": "Anthropogenic / Urban", "unit": "score", "refMean": 6.2, "refStd": 2.2, "basePsi": 0.035, "baseKs": 0.043},
+    {"feature": "infrastructure_decay", "category": "Anthropogenic / Urban", "unit": "score", "refMean": 5.4, "refStd": 1.6, "basePsi": 0.031, "baseKs": 0.038},
+    {"feature": "disaster_unpreparedness", "category": "Anthropogenic / Urban", "unit": "score", "refMean": 5.1, "refStd": 1.9, "basePsi": 0.028, "baseKs": 0.035},
+    {"feature": "impervious_surface_ratio", "category": "Anthropogenic / Urban", "unit": "ratio", "refMean": 0.58, "refStd": 0.21, "basePsi": 0.033, "baseKs": 0.040},
+    {"feature": "distance_to_drain", "category": "Anthropogenic / Urban", "unit": "m", "refMean": 185.0, "refStd": 95.0, "basePsi": 0.027, "baseKs": 0.034},
+    {"feature": "drainage_density", "category": "Anthropogenic / Urban", "unit": "km/km2", "refMean": 3.4, "refStd": 1.2, "basePsi": 0.030, "baseKs": 0.037},
+    {"feature": "land_use_land_cover", "category": "Anthropogenic / Urban", "unit": "class", "refMean": 4.1, "refStd": 0.9, "basePsi": 0.022, "baseKs": 0.029},
+    {"feature": "slope", "category": "Topographical", "unit": "deg", "refMean": 2.8, "refStd": 2.1, "basePsi": 0.024, "baseKs": 0.031},
+    {"feature": "elevation", "category": "Topographical", "unit": "m", "refMean": 42.5, "refStd": 28.0, "basePsi": 0.032, "baseKs": 0.041},
+    {"feature": "twi", "category": "Topographical", "unit": "index", "refMean": 11.4, "refStd": 3.8, "basePsi": 0.029, "baseKs": 0.036},
+    {"feature": "flow_accumulation", "category": "Topographical", "unit": "km2", "refMean": 24.5, "refStd": 18.0, "basePsi": 0.026, "baseKs": 0.033},
+    {"feature": "distance_to_river", "category": "Topographical", "unit": "m", "refMean": 840.0, "refStd": 520.0, "basePsi": 0.034, "baseKs": 0.042},
+    {"feature": "ndwi", "category": "Satellite / Spectral", "unit": "index", "refMean": 0.14, "refStd": 0.18, "basePsi": 0.044, "baseKs": 0.052},
+    {"feature": "water_contrast", "category": "Satellite / Spectral", "unit": "ratio", "refMean": -0.24, "refStd": 0.22, "basePsi": 0.037, "baseKs": 0.044},
+    {"feature": "ndvi", "category": "Satellite / Spectral", "unit": "index", "refMean": 0.38, "refStd": 0.21, "basePsi": 0.039, "baseKs": 0.047},
 ]
 
 # In-memory MLOps Registry & Continuous Learning State
@@ -425,7 +435,7 @@ def generate_prometheus_metrics_text() -> str:
         "# TYPE disasterradar_retraining_runs_total counter",
         f'disasterradar_retraining_runs_total {len(_MLOPS_STATE["retrainingHistory"])}',
         "",
-        "# HELP disasterradar_feature_drift_psi Mean Population Stability Index (PSI) across all 15 features",
+        "# HELP disasterradar_feature_drift_psi Mean Population Stability Index (PSI) across all 25 features",
         "# TYPE disasterradar_feature_drift_psi gauge",
         f'disasterradar_feature_drift_psi {drift["meanPsi"]}',
         "",
@@ -437,5 +447,38 @@ def generate_prometheus_metrics_text() -> str:
         lines.append(
             f'disasterradar_per_feature_psi{{feature="{f["feature"]}",category="{f["category"]}"}} {f["psiScore"]}'
         )
+
+    # Export DataOps validation, quality, deduplication, and pipeline execution metrics
+    try:
+        try:
+            from services.dataops_service import get_dataops_pipeline_status
+        except ModuleNotFoundError:
+            from backend.services.dataops_service import get_dataops_pipeline_status
+        dops = get_dataops_pipeline_status(limit=10)
+        rm = dops.get("runtime_metrics", {})
+        lines.extend([
+            "",
+            "# HELP disasterradar_dataops_validations_total Total 25-feature DataOps validation gates executed",
+            "# TYPE disasterradar_dataops_validations_total counter",
+            f'disasterradar_dataops_validations_total {rm.get("total_validations", 0)}',
+            "",
+            "# HELP disasterradar_dataops_repaired_total Total validations where missing or out-of-range features were repaired",
+            "# TYPE disasterradar_dataops_repaired_total counter",
+            f'disasterradar_dataops_repaired_total {rm.get("repaired_validations", 0)}',
+            "",
+            "# HELP disasterradar_dataops_duplicates_skipped_total Total duplicate observations skipped by DataOps deduplicator",
+            "# TYPE disasterradar_dataops_duplicates_skipped_total counter",
+            f'disasterradar_dataops_duplicates_skipped_total {rm.get("duplicates_detected", 0)}',
+            "",
+            "# HELP disasterradar_dataops_quality_score Average recent DataOps 25-feature data quality score (0-100)",
+            "# TYPE disasterradar_dataops_quality_score gauge",
+            f'disasterradar_dataops_quality_score {dops.get("average_recent_quality_score", 100.0)}',
+            "",
+            "# HELP disasterradar_dataops_pipeline_runs_total Total DataOps background and manual ingestion pipeline runs",
+            "# TYPE disasterradar_dataops_pipeline_runs_total counter",
+            f'disasterradar_dataops_pipeline_runs_total {rm.get("pipeline_runs_total", 0)}',
+        ])
+    except Exception:
+        pass
 
     return "\n".join(lines) + "\n"

@@ -1,9 +1,11 @@
 // DisasterRadar.ai - Offline Emergency Service Worker
-const CACHE_NAME = 'disaster-radar-v1';
+const CACHE_NAME = 'disaster-radar-v2';
 const OFFLINE_URLS = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/icon-192.png',
+  '/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {

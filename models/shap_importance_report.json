@@ -1,0 +1,304 @@
+{
+  "report_name": "DisasterRadar.ai 25-Feature SHAP Importance & Expert Reference Benchmark",
+  "sample_size": 1500,
+  "methodology": "shap.TreeExplainer on held-out test distribution",
+  "thematic_pillars": {
+    "Hydrology & Storm": {
+      "weight": 0.55,
+      "features": [
+        "rainfall_72h",
+        "drainage_stress",
+        "precip_ratio",
+        "rainfall_24h",
+        "ponding_hazard",
+        "rainfall_1h",
+        "rainfall_3h",
+        "soil_moisture",
+        "water_level"
+      ]
+    },
+    "Urban Infrastructure": {
+      "weight": 0.2,
+      "features": [
+        "drainage_capacity",
+        "urbanization_index",
+        "infrastructure_decay",
+        "disaster_unpreparedness",
+        "impervious_surface_ratio",
+        "distance_to_drain",
+        "drainage_density",
+        "land_use_land_cover"
+      ]
+    },
+    "Topography & Terrain": {
+      "weight": 0.15,
+      "features": [
+        "slope",
+        "elevation",
+        "twi",
+        "flow_accumulation",
+        "distance_to_river"
+      ]
+    },
+    "Spectral & Canopy": {
+      "weight": 0.1,
+      "features": [
+        "ndwi",
+        "water_contrast",
+        "ndvi"
+      ]
+    }
+  },
+  "comparison_table": [
+    {
+      "feature": "distance_to_river",
+      "category": "Topography & Terrain",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 13.38,
+      "mean_abs_shap_value": 0.911,
+      "xgboost_gain_pct": 15.55,
+      "shap_vs_reference_diff": 11.38,
+      "rank": 1
+    },
+    {
+      "feature": "ponding_hazard",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 5.0,
+      "shap_importance_pct": 12.11,
+      "mean_abs_shap_value": 0.8246,
+      "xgboost_gain_pct": 27.47,
+      "shap_vs_reference_diff": 7.11,
+      "rank": 2
+    },
+    {
+      "feature": "water_level",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 11.78,
+      "mean_abs_shap_value": 0.8021,
+      "xgboost_gain_pct": 2.65,
+      "shap_vs_reference_diff": 9.78,
+      "rank": 3
+    },
+    {
+      "feature": "soil_moisture",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 7.05,
+      "mean_abs_shap_value": 0.4799,
+      "xgboost_gain_pct": 1.6,
+      "shap_vs_reference_diff": 5.05,
+      "rank": 4
+    },
+    {
+      "feature": "ndvi",
+      "category": "Spectral & Canopy",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 6.83,
+      "mean_abs_shap_value": 0.4653,
+      "xgboost_gain_pct": 6.98,
+      "shap_vs_reference_diff": 3.83,
+      "rank": 5
+    },
+    {
+      "feature": "ndwi",
+      "category": "Spectral & Canopy",
+      "reference_weight_pct": 4.0,
+      "shap_importance_pct": 6.5,
+      "mean_abs_shap_value": 0.4427,
+      "xgboost_gain_pct": 1.79,
+      "shap_vs_reference_diff": 2.5,
+      "rank": 6
+    },
+    {
+      "feature": "drainage_density",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 5.97,
+      "mean_abs_shap_value": 0.4067,
+      "xgboost_gain_pct": 2.01,
+      "shap_vs_reference_diff": 3.97,
+      "rank": 7
+    },
+    {
+      "feature": "elevation",
+      "category": "Topography & Terrain",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 4.78,
+      "mean_abs_shap_value": 0.3254,
+      "xgboost_gain_pct": 7.79,
+      "shap_vs_reference_diff": 1.78,
+      "rank": 8
+    },
+    {
+      "feature": "rainfall_72h",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 14.000000000000002,
+      "shap_importance_pct": 4.72,
+      "mean_abs_shap_value": 0.3217,
+      "xgboost_gain_pct": 7.69,
+      "shap_vs_reference_diff": -9.28,
+      "rank": 9
+    },
+    {
+      "feature": "disaster_unpreparedness",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 1.0,
+      "shap_importance_pct": 3.77,
+      "mean_abs_shap_value": 0.2566,
+      "xgboost_gain_pct": 1.74,
+      "shap_vs_reference_diff": 2.77,
+      "rank": 10
+    },
+    {
+      "feature": "impervious_surface_ratio",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 3.48,
+      "mean_abs_shap_value": 0.2367,
+      "xgboost_gain_pct": 1.0,
+      "shap_vs_reference_diff": 0.48,
+      "rank": 11
+    },
+    {
+      "feature": "infrastructure_decay",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 3.18,
+      "mean_abs_shap_value": 0.2165,
+      "xgboost_gain_pct": 1.65,
+      "shap_vs_reference_diff": 1.18,
+      "rank": 12
+    },
+    {
+      "feature": "water_contrast",
+      "category": "Spectral & Canopy",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 3.14,
+      "mean_abs_shap_value": 0.2139,
+      "xgboost_gain_pct": 4.35,
+      "shap_vs_reference_diff": 0.14,
+      "rank": 13
+    },
+    {
+      "feature": "precip_ratio",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 6.0,
+      "shap_importance_pct": 2.78,
+      "mean_abs_shap_value": 0.1893,
+      "xgboost_gain_pct": 2.26,
+      "shap_vs_reference_diff": -3.22,
+      "rank": 14
+    },
+    {
+      "feature": "slope",
+      "category": "Topography & Terrain",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 2.6,
+      "mean_abs_shap_value": 0.1769,
+      "xgboost_gain_pct": 1.69,
+      "shap_vs_reference_diff": -0.4,
+      "rank": 15
+    },
+    {
+      "feature": "rainfall_1h",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 5.0,
+      "shap_importance_pct": 2.22,
+      "mean_abs_shap_value": 0.1511,
+      "xgboost_gain_pct": 2.41,
+      "shap_vs_reference_diff": -2.78,
+      "rank": 16
+    },
+    {
+      "feature": "urbanization_index",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 1.65,
+      "mean_abs_shap_value": 0.1126,
+      "xgboost_gain_pct": 1.27,
+      "shap_vs_reference_diff": -0.35,
+      "rank": 17
+    },
+    {
+      "feature": "drainage_stress",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 11.0,
+      "shap_importance_pct": 1.28,
+      "mean_abs_shap_value": 0.0872,
+      "xgboost_gain_pct": 1.89,
+      "shap_vs_reference_diff": -9.72,
+      "rank": 18
+    },
+    {
+      "feature": "rainfall_24h",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 7.000000000000001,
+      "shap_importance_pct": 0.9,
+      "mean_abs_shap_value": 0.0614,
+      "xgboost_gain_pct": 1.49,
+      "shap_vs_reference_diff": -6.1,
+      "rank": 19
+    },
+    {
+      "feature": "rainfall_3h",
+      "category": "Hydrology & Storm",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 0.82,
+      "mean_abs_shap_value": 0.0559,
+      "xgboost_gain_pct": 2.02,
+      "shap_vs_reference_diff": -2.18,
+      "rank": 20
+    },
+    {
+      "feature": "drainage_capacity",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 5.0,
+      "shap_importance_pct": 0.5,
+      "mean_abs_shap_value": 0.034,
+      "xgboost_gain_pct": 0.83,
+      "shap_vs_reference_diff": -4.5,
+      "rank": 21
+    },
+    {
+      "feature": "distance_to_drain",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 0.27,
+      "mean_abs_shap_value": 0.0181,
+      "xgboost_gain_pct": 2.23,
+      "shap_vs_reference_diff": -2.73,
+      "rank": 22
+    },
+    {
+      "feature": "twi",
+      "category": "Topography & Terrain",
+      "reference_weight_pct": 3.0,
+      "shap_importance_pct": 0.16,
+      "mean_abs_shap_value": 0.0108,
+      "xgboost_gain_pct": 0.75,
+      "shap_vs_reference_diff": -2.84,
+      "rank": 23
+    },
+    {
+      "feature": "flow_accumulation",
+      "category": "Topography & Terrain",
+      "reference_weight_pct": 4.0,
+      "shap_importance_pct": 0.15,
+      "mean_abs_shap_value": 0.0105,
+      "xgboost_gain_pct": 0.49,
+      "shap_vs_reference_diff": -3.85,
+      "rank": 24
+    },
+    {
+      "feature": "land_use_land_cover",
+      "category": "Urban Infrastructure",
+      "reference_weight_pct": 2.0,
+      "shap_importance_pct": 0.0,
+      "mean_abs_shap_value": 0.0001,
+      "xgboost_gain_pct": 0.39,
+      "shap_vs_reference_diff": -2.0,
+      "rank": 25
+    }
+  ]
+}

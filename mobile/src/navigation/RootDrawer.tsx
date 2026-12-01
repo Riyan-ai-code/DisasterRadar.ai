@@ -6,6 +6,7 @@ import { colors } from '../constants/colors';
 
 import DashboardScreen from '../screens/DashboardScreen';
 import PredictRiskScreen from '../screens/PredictRiskScreen';
+import CycloneMonitorScreen from '../screens/CycloneMonitorScreen';
 import GlobeGisScreen from '../screens/GlobeGisScreen';
 import EvacuationScreen from '../screens/EvacuationScreen';
 import HistoricalAtlasScreen from '../screens/HistoricalAtlasScreen';
@@ -31,6 +32,7 @@ export default function RootDrawer() {
     >
       <Drawer.Screen name="Dashboard" component={DashboardScreen} />
       <Drawer.Screen name="PredictRisk" component={PredictRiskScreen} />
+      <Drawer.Screen name="CycloneMonitor" component={CycloneMonitorScreen} />
       <Drawer.Screen name="GlobeGis" component={GlobeGisScreen} />
       <Drawer.Screen name="Evacuation" component={EvacuationScreen} />
       <Drawer.Screen name="HistoricalAtlas" component={HistoricalAtlasScreen} />

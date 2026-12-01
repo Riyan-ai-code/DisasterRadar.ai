@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 
 class PredictionInput(BaseModel):
     rainfall24h: Optional[float] = Field(0.0, description="Rainfall in the last 24 hours in mm")
@@ -30,6 +30,43 @@ class PredictionInput(BaseModel):
     is_raining: Optional[bool] = Field(None, description="Active precipitation occurring at location")
     upstreamAreaKm2: Optional[float] = Field(None, description="Upstream catchment basin area in sq km")
     upstream_area_km2: Optional[float] = Field(None, description="Upstream catchment basin area in sq km")
+    rainfall1h: Optional[float] = Field(None, description="1-hour flash rainfall burst in mm")
+    rainfall_1h: Optional[float] = Field(None, description="1-hour flash rainfall burst in mm")
+    rainfall3h: Optional[float] = Field(None, description="3-hour intensive rainfall in mm")
+    rainfall_3h: Optional[float] = Field(None, description="3-hour intensive rainfall in mm")
+    soilMoisture: Optional[float] = Field(None, description="Volumetric soil saturation [0.02-0.98] m3/m3")
+    soil_moisture: Optional[float] = Field(None, description="Volumetric soil saturation [0.02-0.98] m3/m3")
+    waterLevel: Optional[float] = Field(None, description="Surface water gauge stage in meters")
+    water_level: Optional[float] = Field(None, description="Surface water gauge stage in meters")
+    imperviousSurfaceRatio: Optional[float] = Field(None, description="Impervious surface fraction [0.01-0.99]")
+    impervious_surface_ratio: Optional[float] = Field(None, description="Impervious surface fraction [0.01-0.99]")
+    distanceToDrain: Optional[float] = Field(None, description="Overland distance to stormwater drain in meters")
+    distance_to_drain: Optional[float] = Field(None, description="Overland distance to stormwater drain in meters")
+    drainageDensity: Optional[float] = Field(None, description="Drainage network density in km/km2")
+    drainage_density: Optional[float] = Field(None, description="Drainage network density in km/km2")
+    landUseLandCover: Optional[float] = Field(None, description="LULC classification code [1-5]")
+    land_use_land_cover: Optional[float] = Field(None, description="LULC classification code [1-5]")
+    flowAccumulation: Optional[float] = Field(None, description="Upstream catchment flow accumulation in km2")
+    flow_accumulation: Optional[float] = Field(None, description="Upstream catchment flow accumulation in km2")
+    distanceToRiver: Optional[float] = Field(None, description="Distance to nearest river channel in meters")
+    distance_to_river: Optional[float] = Field(None, description="Distance to nearest river channel in meters")
+    drainageStress: Optional[float] = Field(None, description="Drainage stress overload ratio")
+    drainage_stress: Optional[float] = Field(None, description="Drainage stress overload ratio")
+    pondingHazard: Optional[float] = Field(None, description="Depression storage ponding hazard [0-100]")
+    ponding_hazard: Optional[float] = Field(None, description="Depression storage ponding hazard [0-100]")
+    precipRatio: Optional[float] = Field(None, description="Precipitation concentration ratio (24h/72h)")
+    precip_ratio: Optional[float] = Field(None, description="Precipitation concentration ratio (24h/72h)")
+    waterContrast: Optional[float] = Field(None, description="Sentinel-2 water spectral contrast (NDWI - NDVI)")
+    water_contrast: Optional[float] = Field(None, description="Sentinel-2 water spectral contrast (NDWI - NDVI)")
+    dataSource: Optional[str] = Field(None, description="Verified upstream telemetry provider")
+    data_source: Optional[str] = Field(None, description="Verified upstream telemetry provider")
+    retrievedAtUtc: Optional[str] = Field(None, description="Timestamp when upstream telemetry was retrieved")
+    retrieved_at_utc: Optional[str] = Field(None, description="Timestamp when upstream telemetry was retrieved")
+    observationTimestamp: Optional[str] = Field(None, description="Timestamp of the underlying observation")
+    observation_timestamp: Optional[str] = Field(None, description="Timestamp of the underlying observation")
+    dataQualityStatus: Optional[str] = Field(None, description="Validated | DELAYED | STALE | UNAVAILABLE")
+    data_quality_status: Optional[str] = Field(None, description="Validated | DELAYED | STALE | UNAVAILABLE")
+    featureLineage: Optional[Dict[str, str]] = Field(default_factory=dict, description="Observed or derived source lineage for model features")
 
 class RiskFactor(BaseModel):
     name: str
@@ -54,6 +91,10 @@ class PredictionResponse(BaseModel):
     flowVelocity: Optional[str] = Field("Stagnant Urban Ponding", description="Hydrological runoff velocity description")
     lifeSafetyDirective: Optional[str] = Field("SAFE: Conditions normal. Keep drains clear.", description="Physical depth-informed emergency action directive")
     missingMeasurements: Optional[List[str]] = Field(default_factory=list, description="List of unobserved/missing telemetry inputs")
+    conformalInterval: Optional[Dict[str, Any]] = Field(None, description="Calibrated conformal prediction error bounds [lower, upper] at 95% confidence")
+    counterfactualInterventions: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="Actionable minimal interventions to reduce flood risk to safe thresholds")
+    features25: Optional[Dict[str, float]] = Field(None, description="Complete 25-parameter feature vector (FEATURE_25_SCHEMA) evaluated by the ML model")
+
 
 class StationData(BaseModel):
     name: str
@@ -502,4 +543,63 @@ class TimelineForecastResponse(BaseModel):
     peak_depth_meters: float
     catchment_hydrodynamics: CatchmentHydrodynamics
     forecast_timeline: List[TimelineHorizonPoint]
+
+
+# ==============================================================================
+# PHASE 8: GOOGLE EARTH ENGINE (GEE) & SATELLITE GEOSPATIAL SCHEMAS
+# ==============================================================================
+
+class GeospatialExtractRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0, description="Latitude (-90 to 90)")
+    longitude: float = Field(..., ge=-180.0, le=180.0, description="Longitude (-180 to 180)")
+    radius: Optional[float] = Field(5000.0, ge=100.0, le=50000.0, description="AOI radius buffer in meters")
+    start_date: Optional[str] = Field(None, description="Start date (YYYY-MM-DD)")
+    end_date: Optional[str] = Field(None, description="End date (YYYY-MM-DD)")
+    polygon: Optional[List[List[float]]] = Field(None, description="Optional custom GeoJSON polygon coordinates [[lon, lat], ...]")
+    force_refresh: Optional[bool] = Field(False, description="Bypass cache and force fresh Earth Engine retrieval")
+
+
+class GeospatialExtractResponse(BaseModel):
+    status: str
+    source: str
+    is_gee_authenticated: bool
+    latitude: float
+    longitude: float
+    radius_meters: float
+    start_date: str
+    end_date: str
+    observation_dates: List[str]
+    observation_count: int
+    elevation: Dict[str, float]
+    slope: Dict[str, float]
+    spectral_indices: Dict[str, float]
+    land_cover: Dict[str, float]
+    hydrological_indices: Dict[str, float]
+    extracted_at_utc: str
+    cached: bool = False
+
+
+class GeospatialMapLayersRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    radius: Optional[float] = Field(5000.0, ge=100.0, le=50000.0)
+    layer_type: Optional[str] = Field("ndwi", description="Layer type: ndwi, ndvi, elevation, slope, or true_color")
+
+
+class GeospatialMapLayersResponse(BaseModel):
+    status: str
+    layer_type: str
+    map_id: Optional[str] = None
+    token: Optional[str] = None
+    tile_url: str
+    vis_params: Dict[str, Any]
+
+
+class FloodForecastLocationRequest(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    location_name: Optional[str] = None
+    radius: Optional[float] = 5000.0
+    include_7day_forecast: Optional[bool] = True
+
 

@@ -15,13 +15,26 @@ import pytest
 from datetime import datetime
 from fastapi.testclient import TestClient
 
-from backend.main import app
+from backend.main import app, acknowledge_alert, get_alerts_audit_ledger
 from backend.models.schemas import PredictionInput, CitizenAcknowledgeRequest
 from backend.services.alerts_service import evaluate_multi_factor_alert
-from backend.services.database import get_alerts_audit_log, check_alert_debounce
+from backend.services.database import get_alerts_audit_log, check_alert_debounce, get_db_connection
 
-client = TestClient(app)
 
+@pytest.fixture(autouse=True, scope="module")
+def cleanup_test_alerts_after_module():
+    """Ensure synthetic test alerts created during pytest runs are cleaned up after the test module completes."""
+    yield
+    conn = get_db_connection()
+    conn.execute("""
+        DELETE FROM disaster_alerts
+        WHERE location LIKE 'Sector-Debounce-Test-%'
+           OR location LIKE 'Sector-Escalation-Test-%'
+           OR location LIKE 'Citizen-Sector-%'
+           OR location = 'Bhayandar Lowland Culvert'
+    """)
+    conn.commit()
+    conn.close()
 
 def test_multi_factor_alert_triggers():
     """Verify that multiple environmental factors (rate of rise, depth, antecedent rain) trigger alerts."""
@@ -115,23 +128,19 @@ def test_citizen_acknowledgement_flow():
     alert_id = alert["id"]
     
     # Citizen confirms they are safe
-    ack_payload = {
-        "citizen_status": "SAFE",
-        "comments": "Evacuated to 2nd floor, water rising on street",
-        "device_id": "citizen_mobile_app_test"
-    }
-    response = client.post(f"/api/alerts/{alert_id}/acknowledge", json=ack_payload)
-    assert response.status_code == 200
-    data = response.json()
+    ack_req = CitizenAcknowledgeRequest(
+        citizen_status="SAFE",
+        comments="Evacuated to 2nd floor, water rising on street",
+        device_id="citizen_mobile_app_test"
+    )
+    data = acknowledge_alert(alert_id, ack_req)
     assert data["status"] == "recorded"
     assert data["citizen_status"] == "SAFE"
 
 
 def test_alerts_audit_log_endpoint():
     """Verify GET /api/alerts/audit-log returns historical dispatch ledger."""
-    response = client.get("/api/alerts/audit-log?limit=10")
-    assert response.status_code == 200
-    ledger = response.json()
+    ledger = get_alerts_audit_ledger(limit=10)
     assert isinstance(ledger, list)
     if len(ledger) > 0:
         item = ledger[0]

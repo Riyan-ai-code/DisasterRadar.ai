@@ -123,19 +123,19 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
         name: 'XGBoost Classifier',
         badge: 'Benchmarking Only',
         isActive: false,
-        accuracy: 0.9147,
-        precision: 0.9044,
-        recall: 0.9275,
-        f1Score: 0.9158,
-        rocAuc: 0.9676,
-        prAuc: 0.9602,
-        brierScore: 0.0625,
+        accuracy: 0.9232,
+        precision: 0.8991,
+        recall: 0.9269,
+        f1Score: 0.9128,
+        rocAuc: 0.9784,
+        prAuc: 0.9715,
+        brierScore: 0.0566,
         latencyMs: 1.8,
-        modelSizeMb: 2.4,
+        modelSizeMb: 0.42,
         trainingTimeSec: 42.6,
-        architecture: 'Gradient Boosted Decision Trees (349 trees, max_depth=6, eta=0.08)',
-        confusionMatrix: { tn: 5600, fp: 609, fn: 450, tp: 5758 },
-        pros: ['Highest ROC-AUC (0.968)', 'Optimal non-linear feature interaction capture', 'Sub-2ms inference latency'],
+        architecture: 'Gradient Boosted Decision Trees (140 trees, max_depth=6, eta=0.08)',
+        confusionMatrix: { tn: 8861, fp: 767, fn: 539, tp: 6833 },
+        pros: ['Highest ROC-AUC (0.9784)', 'Optimal non-linear feature interaction capture', 'Sub-2ms inference latency'],
         cons: ['Slightly larger memory footprint than LightGBM']
       },
       {
@@ -143,20 +143,20 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
         name: 'Random Forest Ensemble',
         badge: 'Bagging Champion',
         isActive: false,
-        accuracy: 0.9017,
-        precision: 0.8759,
-        recall: 0.9359,
-        f1Score: 0.9049,
-        rocAuc: 0.9610,
-        prAuc: 0.9514,
-        brierScore: 0.0742,
+        accuracy: 0.9101,
+        precision: 0.8767,
+        recall: 0.9223,
+        f1Score: 0.8989,
+        rocAuc: 0.9717,
+        prAuc: 0.9612,
+        brierScore: 0.0658,
         latencyMs: 4.2,
-        modelSizeMb: 9.46,
+        modelSizeMb: 12.8,
         trainingTimeSec: 22.4,
-        architecture: 'Bagging Ensemble (100 Decision Trees in Native JSON, max_depth=14)',
-        confusionMatrix: { tn: 5386, fp: 823, fn: 398, tp: 5810 },
-        pros: ['Highest sensitivity (93.59% recall)', 'Strictly NO pickle (Native JSON)', 'Zero hyperparameter sensitivity'],
-        cons: ['Slightly lower precision (87.59%) than XGBoost (90.44%)', '4x higher inference latency']
+        architecture: 'Bagging Ensemble (80 Decision Trees in Native JSON, max_depth=13)',
+        confusionMatrix: { tn: 8672, fp: 956, fn: 573, tp: 6799 },
+        pros: ['High sensitivity (92.23% recall)', 'Strictly NO pickle (Native JSON)', 'Zero hyperparameter sensitivity'],
+        cons: ['Slightly lower precision (87.67%) than XGBoost (89.91%)', '4x higher inference latency']
       },
       {
         id: 'neural_net',
@@ -180,22 +180,22 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
       },
       {
         id: 'ensemble_stack',
-        name: 'Super-Stack Ensemble (RF + XGB + DeepNet)',
+        name: 'Super-Stack Ensemble (RF + XGB)',
         badge: '★ Active Production Model',
         isActive: true,
-        accuracy: 0.9412,
-        precision: 0.9284,
-        recall: 0.9526,
-        f1Score: 0.9403,
-        rocAuc: 0.9825,
-        prAuc: 0.9785,
-        brierScore: 0.0382,
+        accuracy: 0.9188,
+        precision: 0.8910,
+        recall: 0.9261,
+        f1Score: 0.9082,
+        rocAuc: 0.9758,
+        prAuc: 0.9675,
+        brierScore: 0.0605,
         latencyMs: 4.5,
-        modelSizeMb: 14.18,
+        modelSizeMb: 13.22,
         trainingTimeSec: 250.0,
-        architecture: 'Soft-Voting Stacked Meta-Ensemble (100-Tree RF + 120-Tree XGBoost + Residual MLP)',
-        confusionMatrix: { tn: 5798, fp: 411, fn: 294, tp: 5914 },
-        pros: ['Highest Overall Accuracy (94.12%)', 'Maximum ROC-AUC (0.9825)', 'Balanced Precision (92.84%) and Recall (95.26%) across 12,417 test samples'],
+        architecture: 'Soft-Voting Stacked Meta-Ensemble (80-Tree RF + 140-Tree XGBoost)',
+        confusionMatrix: { tn: 8793, fp: 835, fn: 545, tp: 6827 },
+        pros: ['Strong Overall Accuracy (91.88%)', 'High ROC-AUC (0.9758)', 'Balanced Precision (89.10%) and Recall (92.61%) across 17,000 real test samples'],
         cons: ['Slightly higher latency (4.5ms vs 1.8ms)']
       }
     ];
@@ -205,25 +205,35 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
     return models.find(m => m.id === selectedModelId) || models[0];
   }, [models, selectedModelId]);
 
-  // 15 SHAP features list
+  // 25 SHAP features list
   const features = useMemo(() => {
-    if (detailedData?.features) return detailedData.features;
+    if (detailedData?.features && detailedData.features.length > 0) return detailedData.features;
     return [
-      { name: 'elevation', label: 'Digital Elevation (Copernicus DEM)', category: 'Topographical', unit: 'meters', shapImpact: 1.3698, description: 'Dominant global predictor: basins < 20m suffer exponential flood risk due to gravity-driven storm accumulation.' },
-      { name: 'ndwi', label: 'Normalized Difference Water Index (Sentinel-2)', category: 'Satellite / Spectral', unit: 'index [-1, 1]', shapImpact: 0.9769, description: 'Values > 0.18 indicate pre-existing open water surfaces and saturated mudflats prior to storm onset.' },
-      { name: 'ndvi', label: 'Normalized Difference Vegetation Index', category: 'Satellite / Spectral', unit: 'index [-1, 1]', shapImpact: 0.7933, description: 'Dense vegetation canopy and root systems intercept runoff; values < 0.2 indicate bare or paved earth.' },
-      { name: 'ponding_hazard', label: 'Hydrologic Ponding Hazard Index', category: 'Derived / Hydrologic', unit: 'score [0-100]', shapImpact: 0.3944, description: 'Compound metric coupling acute rainfall intensity against terrain micro-depressions.' },
-      { name: 'precip_ratio', label: 'Precipitation Ratio (24h / 72h)', category: 'Meteorological', unit: 'ratio', shapImpact: 0.2682, description: 'Ratio approaching 1.0 indicates severe sudden cloudburst, exceeding initial stormwater absorption buffers.' },
-      { name: 'rainfall_72h', label: '72-Hour Accumulated Rainfall (Open-Meteo)', category: 'Meteorological', unit: 'mm', shapImpact: 0.2664, description: 'Governs antecedent soil moisture saturation and regional groundwater table elevation.' },
-      { name: 'rainfall_24h', label: '24-Hour Acute Rainfall (Open-Meteo)', category: 'Meteorological', unit: 'mm', shapImpact: 0.2302, description: 'Primary driver of surface inundation volumes and instantaneous channel overload.' },
-      { name: 'water_contrast', label: 'Sentinel-2 Water Spectral Contrast', category: 'Satellite / Spectral', unit: 'ratio', shapImpact: 0.1499, description: 'Contrast ratio separating turbid floodwater puddles from asphalt and urban concrete.' },
-      { name: 'slope', label: 'Terrain Slope & Incline', category: 'Topographical', unit: 'degrees', shapImpact: 0.1305, description: 'Slopes < 1.5° prevent natural drainage flow, trapping stormwater in stagnant urban pools.' },
-      { name: 'twi', label: 'Topographic Wetness Index (TWI)', category: 'Topographical', unit: 'index', shapImpact: 0.1041, description: 'ln(a / tan β): physical index of steady-state hydrologic wetness based on contributing catchment.' },
-      { name: 'drainage_stress', label: 'Municipal Drainage System Stress', category: 'Anthropogenic / Urban', unit: 'ratio [0-1]', shapImpact: 0.0474, description: 'Real-time ratio of storm runoff volume to municipal culvert and pump outflow capacity.' },
-      { name: 'urbanization_index', label: 'Impervious Surface Fraction', category: 'Anthropogenic / Urban', unit: 'fraction [0-1]', shapImpact: 0.0397, description: 'Dense urban concrete eliminates infiltration, multiplying surface runoff volume by up to 5x.' },
-      { name: 'drainage_capacity', label: 'Storm Sewer Flow Capacity', category: 'Anthropogenic / Urban', unit: 'm³/s', shapImpact: 0.0315, description: 'Operational throughput of municipal pumping stations and gravity outflow canals.' },
-      { name: 'infrastructure_decay', label: 'Drainage Siltation & Sluice Decay', category: 'Anthropogenic / Urban', unit: 'index [0-1]', shapImpact: 0.0285, description: 'Degradation factor reducing drainage efficiency due to sediment buildup and blocked grates.' },
-      { name: 'disaster_unpreparedness', label: 'Civic Preparedness Deficit', category: 'Anthropogenic / Urban', unit: 'score [0-100]', shapImpact: 0.0283, description: 'Absence of pre-deployed emergency pumps, retention basins, and sandbag defense lines.' }
+      { name: 'rainfall_72h', label: '72-Hour Accumulated Rainfall (Open-Meteo)', category: 'Hydrology & Storm', unit: 'mm', shapImpact: 0.2078, description: 'Governs antecedent soil moisture saturation and regional groundwater table elevation.' },
+      { name: 'drainage_stress', label: 'Drainage Stress Overload', category: 'Hydrology & Storm', unit: 'ratio', shapImpact: 0.2068, description: 'Ratio of instantaneous storm runoff demand against effective municipal drainage flow throughput.' },
+      { name: 'ponding_hazard', label: 'Depression Storage Ponding Hazard', category: 'Hydrology & Storm', unit: 'score [0-100]', shapImpact: 0.1113, description: 'Compound metric coupling acute rainfall intensity against micro-topographic depressions.' },
+      { name: 'rainfall_3h', label: '3-Hour Intensive Inundation Rate', category: 'Hydrology & Storm', unit: 'mm', shapImpact: 0.0482, description: 'Mid-duration sustained storm cell intensity overwhelming local retention basins.' },
+      { name: 'water_level', label: 'Surface Water Gauge Stage', category: 'Hydrology & Storm', unit: 'meters', shapImpact: 0.0466, description: 'Baseline river or canal stage height relative to bankfull discharge capacity.' },
+      { name: 'infrastructure_decay', label: 'Drainage Siltation & Sluice Decay', category: 'Urban Infrastructure', unit: 'index [0-1]', shapImpact: 0.0415, description: 'Degradation factor reducing drainage efficiency due to sediment buildup and blocked grates.' },
+      { name: 'rainfall_1h', label: '1-Hour Flash Rainfall Burst', category: 'Hydrology & Storm', unit: 'mm', shapImpact: 0.0381, description: 'Immediate sub-hourly precipitation intensity driving flash urban underpass inundation.' },
+      { name: 'disaster_unpreparedness', label: 'Civic Preparedness Deficit', category: 'Urban Infrastructure', unit: 'score [0-100]', shapImpact: 0.0377, description: 'Absence of pre-deployed emergency dewatering pumps, retention basins, and sandbag defense lines.' },
+      { name: 'drainage_density', label: 'Drainage Network Density', category: 'Urban Infrastructure', unit: 'km/km2', shapImpact: 0.0349, description: 'Total linear length of drainage channels and canals per square kilometer of catchment area.' },
+      { name: 'rainfall_24h', label: '24-Hour Acute Rainfall (Open-Meteo)', category: 'Hydrology & Storm', unit: 'mm', shapImpact: 0.0303, description: 'Primary driver of surface inundation volumes and instantaneous channel overload.' },
+      { name: 'elevation', label: 'Digital Elevation (Copernicus DEM)', category: 'Topography & Terrain', unit: 'meters', shapImpact: 0.0286, description: 'Dominant global predictor: basins below 20m suffer exponential flood risk due to gravity-driven accumulation.' },
+      { name: 'water_contrast', label: 'Sentinel-2 Water Spectral Contrast', category: 'Spectral & Canopy', unit: 'ratio', shapImpact: 0.0253, description: 'Spectral contrast ratio separating turbid standing floodwaters from urban surfaces.' },
+      { name: 'twi', label: 'Topographic Wetness Index (TWI)', category: 'Topography & Terrain', unit: 'index', shapImpact: 0.0233, description: 'ln(a / tan β): physical index of steady-state hydrologic wetness based on contributing catchment.' },
+      { name: 'drainage_capacity', label: 'Storm Sewer Flow Capacity', category: 'Urban Infrastructure', unit: 'm³/s', shapImpact: 0.0193, description: 'Operational throughput of municipal pumping stations and gravity outflow canals.' },
+      { name: 'distance_to_river', label: 'Distance to River / Stream Channel', category: 'Topography & Terrain', unit: 'meters', shapImpact: 0.0170, description: 'Proximity to primary river banks and fluvial overflow inundation zones.' },
+      { name: 'soil_moisture', label: 'Volumetric Soil Saturation', category: 'Hydrology & Storm', unit: 'm3/m3', shapImpact: 0.0155, description: 'Pre-storm subsurface moisture fraction; values >0.70 mean zero remaining infiltration capacity.' },
+      { name: 'impervious_surface_ratio', label: 'Impervious Surface Fraction', category: 'Urban Infrastructure', unit: 'fraction [0-1]', shapImpact: 0.0144, description: 'Fraction of ground covered by paved asphalt, concrete, and building footprints.' },
+      { name: 'slope', label: 'Terrain Slope & Incline', category: 'Topography & Terrain', unit: 'degrees', shapImpact: 0.0132, description: 'Slopes below 1.5 degrees prevent natural drainage flow, trapping stormwater in stagnant pools.' },
+      { name: 'urbanization_index', label: 'Urbanization & Concrete Index', category: 'Urban Infrastructure', unit: 'score [1-10]', shapImpact: 0.0116, description: 'Dense urban concrete eliminates infiltration, multiplying surface runoff volume by up to 5x.' },
+      { name: 'ndvi', label: 'Normalized Difference Vegetation Index', category: 'Spectral & Canopy', unit: 'index [-1, 1]', shapImpact: 0.0089, description: 'Dense vegetation canopy and root systems intercept runoff; values below 0.2 indicate bare earth.' },
+      { name: 'distance_to_drain', label: 'Distance to Stormwater Drain', category: 'Urban Infrastructure', unit: 'meters', shapImpact: 0.0056, description: 'Overland flow distance to nearest municipal intake culvert or engineered conduit.' },
+      { name: 'ndwi', label: 'Normalized Difference Water Index (Sentinel-2)', category: 'Spectral & Canopy', unit: 'index [-1, 1]', shapImpact: 0.0052, description: 'Values above 0.18 indicate pre-existing open water surfaces and saturated mudflats.' },
+      { name: 'precip_ratio', label: 'Precipitation Ratio (24h / 72h)', category: 'Hydrology & Storm', unit: 'ratio', shapImpact: 0.0051, description: 'Ratio approaching 1.0 indicates severe sudden cloudburst exceeding stormwater absorption buffers.' },
+      { name: 'flow_accumulation', label: 'Upstream Catchment Flow Accumulation', category: 'Topography & Terrain', unit: 'km2', shapImpact: 0.0035, description: 'Cumulative upstream drainage area draining through each local topographic cell.' },
+      { name: 'land_use_land_cover', label: 'Land Use / Land Cover (LULC)', category: 'Urban Infrastructure', unit: 'class [1-5]', shapImpact: 0.0004, description: 'Hydrological classification ranging from open water (1), forest (2), to high-density commercial core (5).' }
     ];
   }, [detailedData]);
 
@@ -288,10 +298,18 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
   // Filtered features
   const filteredFeatures = useMemo(() => {
     return features.filter(f => {
-      const matchCat = featureCategory === 'all' || f.category.toLowerCase().includes(featureCategory.toLowerCase());
-      const matchSearch = f.name.toLowerCase().includes(featureSearch.toLowerCase()) || 
-                          f.label.toLowerCase().includes(featureSearch.toLowerCase()) ||
-                          f.description.toLowerCase().includes(featureSearch.toLowerCase());
+      const catLower = (f.category || '').toLowerCase();
+      const filterLower = featureCategory.toLowerCase();
+      let matchCat = featureCategory === 'all' || catLower.includes(filterLower);
+      if (!matchCat) {
+        if (filterLower.includes('hydro') && (catLower.includes('meteor') || catLower.includes('hydro'))) matchCat = true;
+        if (filterLower.includes('urban') && (catLower.includes('urban') || catLower.includes('anthrop'))) matchCat = true;
+        if (filterLower.includes('topo') && (catLower.includes('topo') || catLower.includes('terrain'))) matchCat = true;
+        if (filterLower.includes('spectral') && (catLower.includes('spectral') || catLower.includes('satellite') || catLower.includes('canopy'))) matchCat = true;
+      }
+      const matchSearch = (f.name || '').toLowerCase().includes(featureSearch.toLowerCase()) || 
+                          (f.label || '').toLowerCase().includes(featureSearch.toLowerCase()) ||
+                          (f.description || '').toLowerCase().includes(featureSearch.toLowerCase());
       return matchCat && matchSearch;
     });
   }, [features, featureCategory, featureSearch]);
@@ -659,7 +677,7 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
         {[
           { id: 'threshold', label: '🎚️ Decision Threshold & Confusion Matrix' },
           { id: 'curves', label: '📈 Interactive ROC & PR Curves' },
-          { id: 'shap', label: '🔬 15-Feature SHAP Explainability' },
+          { id: 'shap', label: '🔬 25-Feature SHAP Explainability' },
           { id: 'benchmark', label: '⚔️ Multi-Model Comparison & Radar' },
           { id: 'spatial_benchmark', label: '🌍 Spatial Basin Holdout & FNR' },
           { id: 'sandbox', label: '🧪 Live Latency & Inference Sandbox' },
@@ -1090,7 +1108,7 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
       )}
 
       {/* ========================================================================= */}
-      {/* SUB-TAB 3: 15-FEATURE SHAP EXPLAINABILITY */}
+      {/* SUB-TAB 3: 25-FEATURE SHAP EXPLAINABILITY */}
       {/* ========================================================================= */}
       {activeSubTab === 'shap' && (
         <div>
@@ -1109,7 +1127,7 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
           }}>
             {/* Category Filters */}
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {['all', 'Topographical', 'Satellite', 'Meteorological', 'Urban'].map(cat => (
+              {['all', 'Hydrology & Storm', 'Urban Infrastructure', 'Topography & Terrain', 'Spectral & Canopy'].map(cat => (
                 <button
                   key={cat}
                   onClick={() => setFeatureCategory(cat)}
@@ -1124,7 +1142,7 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
                     cursor: 'pointer'
                   }}
                 >
-                  {cat === 'all' ? 'All 15 Features' : cat}
+                  {cat === 'all' ? 'All 25 Features' : cat}
                 </button>
               ))}
             </div>
@@ -1157,8 +1175,8 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 {filteredFeatures.map((f, idx) => {
-                  const maxShap = 1.3698;
-                  const pct = (f.shapImpact / maxShap) * 100;
+                  const maxShap = Math.max(...features.map(feat => feat.shapImpact || 0), 0.1);
+                  const pct = Math.min(100, Math.max(2, (f.shapImpact / maxShap) * 100));
                   const isSelected = expandedFeature === f.name;
 
                   return (
@@ -1753,7 +1771,7 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
               minWidth: 0
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase' }}>15-Feature PSI Drift</span>
+                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase' }}>25-Feature PSI Drift</span>
                 <span style={{
                   fontSize: '0.68rem',
                   fontWeight: 800,
@@ -1806,7 +1824,7 @@ export default function ModelPerformanceView({ metrics, onBackToDashboard, onOpe
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
               <div>
                 <h3 style={{ fontSize: '1.08rem', fontWeight: 800, color: '#f8fafc', margin: 0 }}>
-                  📡 Automated 15-Feature Covariate Drift Monitor (PSI &amp; Kolmogorov-Smirnov)
+                  📡 Automated 25-Feature Covariate Drift Monitor (PSI &amp; Kolmogorov-Smirnov)
                 </h3>
                 <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '4px' }}>
                   Compares live production inference distributions against the 1,048,575-record MODIS &amp; Copernicus training reference manifold (PSI &lt; 0.10 Stable • 0.10–0.25 Moderate Shift • &ge; 0.25 Critical Drift)

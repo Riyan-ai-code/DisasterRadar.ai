@@ -1,15 +1,7 @@
 import React from 'react';
 
 export default function RecentPredictions({ predictions }) {
-  const defaultList = [
-    { time: '10:20 AM', location: 'Bengaluru', probability: 78.4, riskLevel: 'HIGH' },
-    { time: '10:18 AM', location: 'Mysuru', probability: 45.2, riskLevel: 'MODERATE' },
-    { time: '10:15 AM', location: 'Mandya', probability: 62.1, riskLevel: 'HIGH' },
-    { time: '10:12 AM', location: 'Tumakuru', probability: 28.3, riskLevel: 'LOW' },
-    { time: '10:10 AM', location: 'Kolar', probability: 71.6, riskLevel: 'HIGH' }
-  ];
-
-  const list = predictions && predictions.length > 0 ? predictions : defaultList;
+  const list = Array.isArray(predictions) ? predictions : [];
 
   const getBadgeClass = (riskLevel) => {
     switch (riskLevel?.toUpperCase()) {
@@ -40,7 +32,11 @@ export default function RecentPredictions({ predictions }) {
           </tr>
         </thead>
         <tbody>
-          {list.slice(0, 6).map((pred, index) => {
+          {list.length === 0 ? (
+            <tr>
+              <td colSpan={5}>No verified model predictions available.</td>
+            </tr>
+          ) : list.slice(0, 6).map((pred, index) => {
             const isDemo = (pred.status || '').toUpperCase() === 'DEMO_AUDIT';
             return (
               <tr key={index}>
@@ -67,7 +63,7 @@ export default function RecentPredictions({ predictions }) {
                     color: isDemo ? '#fbbf24' : '#34d399',
                     border: `1px solid ${isDemo ? 'rgba(245, 158, 11, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`
                   }}>
-                    {isDemo ? 'DEMO' : 'LIVE'}
+                    {isDemo ? 'DEMO' : pred.status || 'UNVERIFIED'}
                   </span>
                 </td>
               </tr>

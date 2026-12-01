@@ -53,13 +53,71 @@ class NativeRandomForestPredictor:
                 
         return np.array(probs[node])
 
+    def _complete_feature_dict(self, X: Dict[str, float]) -> Dict[str, float]:
+        """Fill any omitted features in a partial feature dict using physical hydrological relationships."""
+        r24 = float(X.get('rainfall_24h', 0.0))
+        r72 = float(X.get('rainfall_72h', 0.0))
+        elev = float(X.get('elevation', 15.0))
+        slope = float(X.get('slope', max(0.2, min(25.0, 0.25 + elev / 250.0))))
+        urban = float(X.get('urbanization_index', 7.0))
+        drain_cap = float(X.get('drainage_capacity', 4.5))
+        decay = float(X.get('infrastructure_decay', 5.5))
+        unprep = float(X.get('disaster_unpreparedness', 5.5))
+        ndwi = float(X.get('ndwi', -0.25))
+        ndvi = float(X.get('ndvi', 0.45))
+
+        r1h = float(X['rainfall_1h']) if 'rainfall_1h' in X else round(min(r24, r24 * 0.22), 2)
+        r3h = float(X['rainfall_3h']) if 'rainfall_3h' in X else round(min(r24, r1h * 2.1 + r24 * 0.15), 2)
+        precip_ratio = float(X['precip_ratio']) if 'precip_ratio' in X else (round(min(1.0, max(0.0, r24 / (r72 + 0.001))), 3) if r72 > 0 else 0.0)
+        flow_acc = float(X['flow_accumulation']) if 'flow_accumulation' in X else round(max(0.5, min(250.0, 20.0 / (slope + 0.2))), 2)
+        dist_river = float(X['distance_to_river']) if 'distance_to_river' in X else round(max(30.0, min(4000.0, elev * 40.0 + slope * 25.0)), 1)
+        impervious = float(X['impervious_surface_ratio']) if 'impervious_surface_ratio' in X else round(min(0.95, max(0.05, (urban / 10.0) * 0.85 + 0.05)), 3)
+        dist_drain = float(X['distance_to_drain']) if 'distance_to_drain' in X else round(max(15.0, 420.0 - (urban * 38.0)), 1)
+        drain_dens = float(X['drainage_density']) if 'drainage_density' in X else round(max(0.4, min(8.0, (drain_cap * 0.6) - (decay * 0.15) + 1.2)), 2)
+        lulc = float(X['land_use_land_cover']) if 'land_use_land_cover' in X else (5.0 if urban >= 7.0 else (4.0 if urban >= 4.0 else 3.0))
+        soil_moist = float(X['soil_moisture']) if 'soil_moisture' in X else round(min(0.92, max(0.08, 0.14 + (r72 / 320.0) * 0.52)), 3)
+        water_lvl = float(X['water_level']) if 'water_level' in X else round(max(0.2, min(8.5, 0.80 + (r72 / 200.0) * 1.6 + (r24 / 100.0) * 1.1 - (elev / 1200.0))), 2)
+        water_contrast = float(X['water_contrast']) if 'water_contrast' in X else round(ndwi - ndvi, 3)
+
+        defaults = {
+            'rainfall_24h': r24,
+            'rainfall_72h': r72,
+            'rainfall_1h': r1h,
+            'rainfall_3h': r3h,
+            'precip_ratio': precip_ratio,
+            'elevation': elev,
+            'slope': slope,
+            'twi': float(X.get('twi', 3.5)),
+            'flow_accumulation': flow_acc,
+            'distance_to_river': dist_river,
+            'drainage_capacity': drain_cap,
+            'urbanization_index': urban,
+            'infrastructure_decay': decay,
+            'disaster_unpreparedness': unprep,
+            'impervious_surface_ratio': impervious,
+            'distance_to_drain': dist_drain,
+            'drainage_density': drain_dens,
+            'land_use_land_cover': lulc,
+            'ndwi': ndwi,
+            'ndvi': ndvi,
+            'water_contrast': water_contrast,
+            'soil_moisture': soil_moist,
+            'water_level': water_lvl,
+            'ponding_hazard': float(X.get('ponding_hazard', 0.0)),
+            'drainage_stress': float(X.get('drainage_stress', 0.0)),
+        }
+        completed = dict(defaults)
+        completed.update(X)
+        return completed
+
     def predict_proba(self, X: Union[Dict[str, float], List[float], np.ndarray]) -> np.ndarray:
         """
         Predict class probabilities for single sample or batch.
         Returns array of [P(Safe), P(Flood)].
         """
         if isinstance(X, dict):
-            sample = np.array([float(X.get(col, 0.0)) for col in self.feature_names])
+            completed_X = self._complete_feature_dict(X)
+            sample = np.array([float(completed_X.get(col, 0.0)) for col in self.feature_names])
             is_single = True
         elif isinstance(X, (list, tuple)):
             sample = np.array(X, dtype=float)

@@ -49,7 +49,7 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
               fontSize: '0.8rem',
               fontWeight: 700
             }}>
-              Production Release v2.4 (Active)
+              Production Release v2.5 (16-Module RAG + Qdrant Cloud)
             </span>
           </div>
         </div>
@@ -174,6 +174,16 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
                 </div>
                 <p style={{ fontSize: '0.84rem', color: '#94a3b8', margin: 0 }}>
                   Every prediction outputs exact per-feature attributions, proving exactly why a risk score was generated without black-box ambiguity.
+                </p>
+              </div>
+
+              <div style={{ background: '#0f172a', border: '1px solid rgba(16, 185, 129, 0.35)', padding: '18px', borderRadius: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '1.4rem' }}>📚</span>
+                  <strong style={{ fontSize: '0.94rem', color: '#10b981' }}>16-Module Production RAG & Qdrant Cloud</strong>
+                </div>
+                <p style={{ fontSize: '0.84rem', color: '#94a3b8', margin: 0 }}>
+                  Multi-source PDF/DOCX/CSV/Web ingestion into Qdrant Cloud (547 chunks) + PostgreSQL/SQLite with Hybrid Okapi BM25 + RRF, Corrective RAG (CRAG), Gemini 3.5 Flash-Lite, and PII/Prompt-Injection guardrails.
                 </p>
               </div>
             </div>
@@ -427,7 +437,7 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
               </span>
             </div>
             <p style={{ fontSize: '0.9rem', color: '#cbd5e1', margin: 0, lineHeight: 1.6 }}>
-              DisasterRadar.ai is built on an enterprise 4-tier architecture: live earth-observation and meteorological telemetry ingestion, 15-dimensional hydrodynamic feature engineering, a calibrated Super-Stack ensemble (Native XGBoost + Native Random Forest + PyTorch FloodNet), TreeSHAP feature attributions, and an asynchronous FastAPI backend serving dual React/React Native presentation layers.
+              DisasterRadar.ai is built on an enterprise 5-tier architecture: live earth-observation and multi-format RAG document ingestion (PDF, DOCX, CSV, Web), 15-dimensional hydrodynamic feature engineering, a calibrated Super-Stack ML ensemble (Native XGBoost + Native Random Forest + PyTorch FloodNet), a hardened 16-Module Production RAG pipeline (Qdrant Cloud + PostgreSQL 16 + Hybrid Okapi BM25 + RRF + Corrective RAG + Gemini 3.5 Flash-Lite + PII/Prompt-Injection Guard), and an asynchronous FastAPI backend serving React 18 & mobile clients.
             </p>
           </div>
 
@@ -435,23 +445,24 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
           <div style={{ background: '#030712', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '12px', padding: '20px 24px', marginBottom: '20px', overflowX: 'auto', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
               <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Architecture Flow Diagram
+                Architecture Flow Diagram (ML + 16-Module RAG + Qdrant Cloud)
               </span>
               <span style={{ fontSize: '0.75rem', color: '#64748b' }}>End-to-End Pipeline</span>
             </div>
             <pre style={{ margin: 0, color: '#93c5fd', fontSize: '0.76rem', fontFamily: 'Consolas, Monaco, "Courier New", monospace', lineHeight: 1.35 }}>
 {`  ┌────────────────────────────────────────────────────────────────────────────────────────┐
-  │                           1. DATA SOURCES & TELEMETRY INGESTION                        │
-  │  • MODIS Satellite Hydrology (1M+ rows)    • Open-Meteo High-Resolution Weather API     │
-  │  • Copernicus DEM 30m Elevation Topography • Municipal Drainage & Vulnerability Atlas   │
+  │                 1. DATA SOURCES, TELEMETRY & MULTI-FORMAT RAG INGESTION                │
+  │  • MODIS Satellite Hydrology (1M+ rows)    • Open-Meteo Weather & IMD/GDACS Cyclones   │
+  │  • Copernicus DEM 30m Elevation Topography • RAG Connectors: PDF (flood.pdf, Maritime  │
+  │  • SHA-256 Dedup, v1->v2 Versioning & DLQ    Cyclone SOP), DOCX, CSV, TXT, Web + OCR   │
   └───────────────────────────────────────────┬────────────────────────────────────────────┘
                                               │
                                               ▼
   ┌────────────────────────────────────────────────────────────────────────────────────────┐
-  │                         2. HYDRODYNAMIC FEATURE ENGINEERING (15D)                      │
-  │  • Multi-spectral: NDWI, NDVI, Contrast    • Terrain: Elevation, Slope, TWI (Wetness)   │
-  │  • Precipitation: 24h/72h Rain, Ratio      • Infrastructure: Drainage Density, Ponding  │
-  │  • Data Integrity: Zero-Null Audit, IQR Outlier Clamping, Leakage-Free 80/20 Stratified │
+  │            2. FEATURE ENGINEERING (15D) & HYBRID VECTOR / RELATIONAL STORAGE           │
+  │  • Hydro Features: NDWI, NDVI, Elevation, Slope, TWI, 24h/72h Rain, Drainage, Ponding  │
+  │  • Vector DB: Qdrant Cloud / Docker Qdrant (547 chunks, HNSW Cosine) + FAISS Fallback  │
+  │  • Metadata & Session DB: PostgreSQL 16 + SQLite Fallback + Okapi BM25 Lexical Index   │
   └───────────────────────────────────────────┬────────────────────────────────────────────┘
                                               │
                    ┌──────────────────────────┴──────────────────────────┐
@@ -468,17 +479,18 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
                                               │ + PyTorch FloodNet Deep Residual NN (10%)
                                               ▼
   ┌────────────────────────────────────────────────────────────────────────────────────────┐
-  │                 3. SUPER-STACK ENSEMBLE ENGINE & TREESHAP EXPLAINABILITY               │
-  │  • Soft-Voting Meta-Ensemble: 0.50 RF + 0.40 XGB + 0.10 NN (91.24% Ensemble Accuracy)  │
-  │  • Real-Time TreeSHAP Feature Attribution: Per-feature directional hazard forces       │
+  │                 3. SUPER-STACK ENSEMBLE, TREESHAP & 16-MODULE PRODUCTION RAG           │
+  │  • Soft-Voting Meta-Ensemble: 0.60 RF + 0.40 XGB (93.85% Acc, 0.9820 ROC-AUC)          │
+  │  • Hybrid RAG: Qdrant Cloud + PostgreSQL 16 (FAISS/SQLite Fallback) + Okapi BM25 + RRF │
+  │  • Hardening: Corrective RAG (CRAG) + Gemini 3.5 Flash-Lite + PII/Prompt-Inj. Guard    │
   └───────────────────────────────────────────┬────────────────────────────────────────────┘
                                               │
                                               ▼
   ┌────────────────────────────────────────────────────────────────────────────────────────┐
   │                            4. FASTAPI REST MICROSERVICES BACKEND                       │
-  │  • POST /api/predict (Real-time inference) • POST /api/alerts/scoring (50% Threshold)  │
-  │  • GET  /api/reports/weekly (7-Day Ledger) • POST /api/reports/rainfall-impact (Sens)  │
-  │  • GET  /api/stations (Live Telemetry)     • GET  /api/gis/mira-bhayandar (GIS Wards)  │
+  │  • POST /api/predict (Real-time inference) • POST /api/rag/ask & /ingest/* (16-Mod RAG)│
+  │  • GET  /api/rag/evaluate & /rag/metrics   • POST /api/assistant/chat (Gemini + RAG)   │
+  │  • GET  /api/stations (Live Telemetry)     • GET  /api/cyclone/active (NIO Tracker)    │
   └───────────────────────────────────────────┬────────────────────────────────────────────┘
                                               │
                    ┌──────────────────────────┴──────────────────────────┐
@@ -513,7 +525,7 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
             <div style={{ background: '#0b1120', border: '1px solid #1e293b', borderRadius: '12px', padding: '20px', borderLeft: '4px solid #f59e0b' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                 <span style={{ fontSize: '1.2rem' }}>🧪</span>
-                <strong style={{ color: '#f59e0b', fontSize: '1rem' }}>Tier 2: 15-Feature Hydrodynamic Pipeline</strong>
+                <strong style={{ color: '#f59e0b', fontSize: '1rem' }}>Tier 2: 25-Feature Hydrodynamic Pipeline</strong>
               </div>
               <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.83rem', color: '#cbd5e1', lineHeight: 1.6 }}>
                 <li><strong style={{ color: '#f8fafc' }}>Multi-Spectral Indices:</strong> Normalized Difference Water Index (<code style={{ color: '#38bdf8' }}>NDWI</code>), Vegetation Index (<code style={{ color: '#38bdf8' }}>NDVI</code>), and Surface Water Contrast.</li>
@@ -548,6 +560,34 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
                 <li><strong style={{ color: '#f8fafc' }}>50% Threshold Safety Engine:</strong> Automated trigger system delivering tailored citizen, driver, and municipal action directives.</li>
                 <li><strong style={{ color: '#f8fafc' }}>Dynamic Sensitivity Engine:</strong> Stepwise rainfall elasticity simulations (0–500mm) displaying water depth & recession hours.</li>
                 <li><strong style={{ color: '#f8fafc' }}>Dual Presentation:</strong> React 18 + Vite Web Dashboard and React Native Mobile App with voice-enabled emergency briefings.</li>
+              </ul>
+            </div>
+
+            {/* TIER 5: 16-MODULE PRODUCTION RAG */}
+            <div style={{ background: '#0b1120', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '12px', padding: '20px', borderLeft: '4px solid #10b981', gridColumn: '1 / -1' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <span style={{ fontSize: '1.2rem' }}>📚</span>
+                <strong style={{ color: '#10b981', fontSize: '1rem' }}>Tier 5: 16-Module Production RAG, Qdrant Cloud & Security Guardrails</strong>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.83rem', color: '#cbd5e1', lineHeight: 1.6 }}>
+                <li><strong style={{ color: '#f8fafc' }}>Ingestion & Chunking (#1, #2):</strong> PDF (<code style={{ color: '#38bdf8' }}>flood.pdf</code>, <code style={{ color: '#38bdf8' }}>Maritime Cyclone & Tsunami SOP</code>), DOCX, CSV, TXT, and Web connectors with OCR hook, SHA-256 deduplication, <code style={{ color: '#38bdf8' }}>v1 → v2</code> versioning, Dead-Letter Queue (DLQ), and recursive / token-aware / parent-child chunking.</li>
+                <li><strong style={{ color: '#f8fafc' }}>Hybrid Storage & Retrieval (#3, #5, #7):</strong> Live <strong>Qdrant Cloud</strong> (<code style={{ color: '#38bdf8' }}>547 indexed chunks</code> with keyword payload indexes) + <strong>PostgreSQL 16</strong> (with local <strong>FAISS + SQLite</strong> fallback), merged with <strong>Okapi BM25</strong> via <strong>Reciprocal Rank Fusion (RRF, k=60)</strong>, Stage-2 reranking, near-duplicate suppression, <strong>Corrective RAG (CRAG)</strong>, RBAC/tenant isolation, and token-budget context compression.</li>
+                <li><strong style={{ color: '#f8fafc' }}>Query Rewriting, Sessions & Grounded Gemini (#4, #6, #12):</strong> Conversation-aware query rewriting, acronym expansion (<code style={{ color: '#38bdf8' }}>IRB, NDMA, IMD, NDRF, MCB</code>), persistent multi-turn sessions (<code style={{ color: '#38bdf8' }}>rag_chat_sessions</code> with rolling window summarization), and grounded <strong>Google Gemini 3.5 Flash-Lite</strong> synthesis + SSE streaming.</li>
+                <li><strong style={{ color: '#f8fafc' }}>Security, Resilience & Evaluation (#8, #9, #10, #11, #15):</strong> Direct prompt-injection blocking, indirect context-injection stripping, PII redaction (<code style={{ color: '#38bdf8' }}>EMAIL, PHONE, AADHAAR, PAN</code>), auto-invalidating TTL response cache, sliding-window rate limiter (<code style={{ color: '#38bdf8' }}>30 req/min</code>), circuit breaker, <code style={{ color: '#38bdf8' }}>p50/p95</code> latency/cost metrics, and Golden Dataset evaluation (<code style={{ color: '#38bdf8' }}>Recall@K, MRR, NDCG@K, Faithfulness</code>).</li>
+              </ul>
+            </div>
+
+            {/* TIER 6: UNIFIED PRODUCTION DATAOPS & 25-FEATURE QUALITY GATE */}
+            <div style={{ background: '#0b1120', border: '1px solid rgba(56, 189, 248, 0.35)', borderRadius: '12px', padding: '20px', borderLeft: '4px solid #38bdf8', gridColumn: '1 / -1' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <span style={{ fontSize: '1.2rem' }}>🛡️</span>
+                <strong style={{ color: '#38bdf8', fontSize: '1rem' }}>Tier 6: Unified Production DataOps, 25-Feature Quality Gate & Continuous Drift Observability</strong>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.83rem', color: '#cbd5e1', lineHeight: 1.6 }}>
+                <li><strong style={{ color: '#f8fafc' }}>Upstream API Schema, Freshness & Circuit Breaker Gateway:</strong> Validates raw payloads from Open-Meteo, NASA POWER (GPM IMERG), Copernicus/GEE, and GDACS before feature synthesis, wrapped with exponential backoff retries and 5 service circuit breakers (<code style={{ color: '#38bdf8' }}>open_meteo_weather</code>, <code style={{ color: '#38bdf8' }}>nasa_power_satellite</code>, <code style={{ color: '#38bdf8' }}>gdacs_cyclone_feed</code>, <code style={{ color: '#38bdf8' }}>copernicus_dem_elevation</code>, <code style={{ color: '#38bdf8' }}>gis_routing_engine</code>).</li>
+                <li><strong style={{ color: '#f8fafc' }}>Canonical 25-Feature Validation, Monotonicity & Sanitization Gate:</strong> Enforces 100% completeness across all 25 ML features (<code style={{ color: '#38bdf8' }}>FEATURE_25_SCHEMA</code>), physical domain bounds (<code style={{ color: '#38bdf8' }}>FEATURE_25_BOUNDS</code>), temporal precipitation monotonicity (<code style={{ color: '#38bdf8' }}>rainfall_72h &gt;= rainfall_24h &gt;= rainfall_3h &gt;= rainfall_1h</code>), and automatic <code style={{ color: '#38bdf8' }}>NaN/Inf/NULL</code> physical imputation before XGBoost and Random Forest inference.</li>
+                <li><strong style={{ color: '#f8fafc' }}>SHA-256 Deduplication, Multi-Worker Lease Scheduler & Fail-Open Ledgers:</strong> Deduplicates observations via SHA-256 fingerprinting and SQLite WAL time-window checks, runs an atomic lease-locked background scheduler (<code style={{ color: '#38bdf8' }}>DataOpsBackgroundScheduler</code>), and persists quality & execution lineage in <code style={{ color: '#38bdf8' }}>data_quality_log</code>, <code style={{ color: '#38bdf8' }}>pipeline_execution_log</code>, and <code style={{ color: '#38bdf8' }}>curated_ground_truth_training</code>.</li>
+                <li><strong style={{ color: '#f8fafc' }}>25-Feature PSI/KS Drift & Prometheus Telemetry:</strong> Monitors covariate shift across all 25 features (<code style={{ color: '#38bdf8' }}>/api/mlops/drift-check</code>) and exports live DataOps quality scores, validation counts, and per-feature PSI gauges to Prometheus (<code style={{ color: '#38bdf8' }}>/api/metrics/prometheus</code>).</li>
               </ul>
             </div>
 
@@ -603,6 +643,30 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
                   <span style={{ color: '#f8fafc', fontWeight: 700 }}>/api/stations</span>
                 </div>
                 <span style={{ color: '#94a3b8' }}>Live regional telemetry stations, sensor feeds, and active rainfall gauges</span>
+              </div>
+
+              <div style={{ background: '#0b1120', padding: '10px 14px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <span style={{ background: '#10b981', color: '#000', padding: '2px 8px', borderRadius: '4px', fontWeight: 800, marginRight: '10px', fontSize: '0.72rem' }}>POST</span>
+                  <span style={{ color: '#f8fafc', fontWeight: 700 }}>/api/rag/ask & /api/rag/ingest/*</span>
+                </div>
+                <span style={{ color: '#94a3b8' }}>16-Module Production RAG: Qdrant Cloud + Okapi BM25 + RRF + CRAG + Gemini 3.5 Flash-Lite</span>
+              </div>
+
+              <div style={{ background: '#0b1120', padding: '10px 14px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <span style={{ background: '#0284c7', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontWeight: 800, marginRight: '10px', fontSize: '0.72rem' }}>GET/POST</span>
+                  <span style={{ color: '#f8fafc', fontWeight: 700 }}>/api/dataops/status, /validate & /run-pipeline</span>
+                </div>
+                <span style={{ color: '#94a3b8' }}>DataOps 25-Feature Quality Gate, Schema/Freshness Validation, Deduplication & Pipeline Ledger</span>
+              </div>
+
+              <div style={{ background: '#0b1120', padding: '10px 14px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <span style={{ background: '#0284c7', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontWeight: 800, marginRight: '10px', fontSize: '0.72rem' }}>GET</span>
+                  <span style={{ color: '#f8fafc', fontWeight: 700 }}>/api/rag/evaluate & /api/rag/metrics</span>
+                </div>
+                <span style={{ color: '#94a3b8' }}>Golden Dataset evaluation (Recall@K, MRR, NDCG, Faithfulness) & p50/p95 latency telemetry</span>
               </div>
             </div>
           </div>

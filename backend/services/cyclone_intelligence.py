@@ -253,12 +253,39 @@ def evaluate_compound_cyclone_flood_risk(
        vulnerability into a unified Multi-Hazard Compound Risk Intelligence output.
     """
     detail = get_cyclone_track_detail(req.cycloneId)
-    if not detail:
+    if not detail and req.latitude is None and req.longitude is None and not req.districtId and req.overrideRainfall24hMm is None:
         return None
-    event = detail.event
-    all_points = list(detail.observedTrack) + list(detail.forecastTrack)
-    if not all_points:
-        all_points = [detail.currentPosition]
+
+    if detail:
+        event = detail.event
+        all_points = list(detail.observedTrack) + list(detail.forecastTrack)
+        if not all_points:
+            all_points = [detail.currentPosition]
+        storm_id = event.id
+        storm_name = event.stormName
+        imd_category = event.imdCategory
+        imd_classification = event.imdClassification
+        peak_r24 = event.peakRainfall24hMm or 220.0
+        peak_r72 = event.peakRainfall72hMm or 410.0
+        provenance = detail.provenance
+    else:
+        all_points = []
+        storm_id = req.cycloneId
+        storm_name = (req.cycloneId or "Cyclone Event").replace("-", " ").title()
+        imd_category = "SCS"
+        imd_classification = "Severe Cyclonic Storm"
+        peak_r24 = float(req.overrideRainfall24hMm or 180.0)
+        peak_r72 = float(req.overrideRainfall72hMm or peak_r24 * 1.65)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        provenance = DataProvenance(
+            sourceName="Compound Cyclone-Flood Bridge (Coordinate Fallback)",
+            fetchedAt=now_iso,
+            sourceIssuedAt=now_iso,
+            freshnessStatus="FALLBACK_ESTIMATE",
+            isOfficialForecast=False,
+            isSimulatedOrHistorical=True,
+            disclaimer="Cyclone ID was not found in active registry; compound risk evaluated from target coordinates and rainfall inputs.",
+        )
 
     districts = load_coastal_districts()
     matched_district = None
@@ -278,7 +305,7 @@ def evaluate_compound_cyclone_flood_risk(
                 best_dist = dist
                 matched_district = d
 
-    if matched_district is None:
+    if matched_district is None and detail:
         # Default to the most exposed coastal district for this cyclone
         exp_resp = compute_coastal_district_exposure(req.cycloneId)
         top_d = exp_resp.districts[0]
@@ -291,6 +318,8 @@ def evaluate_compound_cyclone_flood_risk(
             "elevation_m": top_d.elevationM,
             "surge_amplification_factor": 1.25,
         }
+    elif matched_district is None and districts:
+        matched_district = districts[0]
 
     target_lat = float(req.latitude if req.latitude is not None else matched_district["lat"])
     target_lon = float(req.longitude if req.longitude is not None else matched_district["lon"])
@@ -300,28 +329,34 @@ def evaluate_compound_cyclone_flood_risk(
     surge_amp = float(matched_district.get("surge_amplification_factor", 1.2))
 
     # Compute minimum distance from target coordinate to cyclone track
-    min_dist_km = 99999.0
-    closest_pt = all_points[-1]
-    for pt in all_points:
-        dist = haversine_distance_km(target_lat, target_lon, pt.latitude, pt.longitude)
-        if dist < min_dist_km:
-            min_dist_km = dist
-            closest_pt = pt
-    min_dist_km = round(min_dist_km, 1)
-
-    ref_wind_kmh = max(closest_pt.windSpeedKmh, event.maxSustainedWindKmh * 0.85)
-    est_wind_kmh, est_r24_mm, est_r72_mm = _estimate_radial_wind_and_rain(
-        min_dist_km=min_dist_km,
-        point_wind_kmh=ref_wind_kmh,
-        storm_peak_r24_mm=event.peakRainfall24hMm or 220.0,
-        storm_peak_r72_mm=event.peakRainfall72hMm or 410.0,
-    )
+    if all_points:
+        min_dist_km = 99999.0
+        closest_pt = all_points[-1]
+        for pt in all_points:
+            dist = haversine_distance_km(target_lat, target_lon, pt.latitude, pt.longitude)
+            if dist < min_dist_km:
+                min_dist_km = dist
+                closest_pt = pt
+        min_dist_km = round(min_dist_km, 1)
+        ref_wind_kmh = max(closest_pt.windSpeedKmh, event.maxSustainedWindKmh * 0.85)
+        est_wind_kmh, est_r24_mm, est_r72_mm = _estimate_radial_wind_and_rain(
+            min_dist_km=min_dist_km,
+            point_wind_kmh=ref_wind_kmh,
+            storm_peak_r24_mm=peak_r24,
+            storm_peak_r72_mm=peak_r72,
+        )
+        pressure_hpa = closest_pt.pressureHpa or 992.0
+    else:
+        min_dist_km = 45.0
+        est_wind_kmh = 95.0
+        est_r24_mm = peak_r24
+        est_r72_mm = peak_r72
+        pressure_hpa = 992.0
 
     final_r24_mm = float(req.overrideRainfall24hMm) if req.overrideRainfall24hMm is not None else est_r24_mm
     final_r72_mm = float(req.overrideRainfall72hMm) if req.overrideRainfall72hMm is not None else max(est_r72_mm, final_r24_mm * 1.45)
 
-    # Step 2: Invoke the existing 15-feature Flood ML Engine (`predict_flood_risk_ensemble`)
-    # using ONLY validated hydrological & topographical parameters
+    # Step 2: Invoke the Flood ML Engine (`predict_flood_risk_ensemble`)
     flood_req = PredictionInput(
         rainfall24h=round(final_r24_mm, 1),
         rainfall72h=round(final_r72_mm, 1),
@@ -330,7 +365,7 @@ def evaluate_compound_cyclone_flood_risk(
         temperature=27.5,
         humidity=min(98.0, max(72.0, 75.0 + final_r24_mm * 0.08)),
         windSpeed=est_wind_kmh,
-        pressure=closest_pt.pressureHpa or 992.0,
+        pressure=pressure_hpa,
         elevation=target_elev,
         latitude=target_lat,
         longitude=target_lon,
@@ -369,7 +404,7 @@ def evaluate_compound_cyclone_flood_risk(
     if compound_score >= 70.0 or (flood_pred.probability >= 65.0 and est_wind_kmh >= 90.0):
         compound_level = "CRITICAL_COMPOUND"
         recommendation = (
-            f"CRITICAL MULTI-HAZARD EMERGENCY ({target_name}): Cyclone {event.stormName} ({event.imdCategory}) "
+            f"CRITICAL MULTI-HAZARD EMERGENCY ({target_name}): Cyclone {storm_name} ({imd_category}) "
             f"projects {final_r24_mm:.0f}mm/24h rainfall combined with {est_wind_kmh:.0f} km/h winds at {target_elev:.0f}m elevation. "
             f"Onshore wind setup and coastal surge backwater will severely impede river/urban drainage outfalls. "
             f"Execute immediate evacuation of low-lying coastal wards and deploy high-capacity dewatering pumps."
@@ -390,13 +425,13 @@ def evaluate_compound_cyclone_flood_risk(
     else:
         compound_level = "LOW_COMPOUND"
         recommendation = (
-            f"LOW COMPOUND RISK ({target_name}): Target lies {min_dist_km:.0f} km from Cyclone {event.stormName} track. "
+            f"LOW COMPOUND RISK ({target_name}): Target lies {min_dist_km:.0f} km from Cyclone {storm_name} track. "
             f"Hydrological absorption capacity remains adequate ({flood_pred.probability:.1f}% flood probability)."
         )
 
     compound_drivers = [
         {
-            "layer": "Hydrological Flood Ensemble (XGBoost + RF)",
+            "layer": "Hydrological Flood Ensemble (60% RF + 40% XGBoost)",
             "metric": f"{flood_pred.probability:.1f}% Flood Probability ({flood_pred.riskLevel})",
             "contributionPct": round(0.55 * flood_pred.probability, 1),
             "detail": f"Driven by {final_r24_mm:.1f}mm (24h) / {final_r72_mm:.1f}mm (72h) cyclone rainband accumulation at {target_elev:.1f}m elevation.",
@@ -405,7 +440,7 @@ def evaluate_compound_cyclone_flood_risk(
             "layer": "Cyclone Vortex Wind & Track Proximity",
             "metric": f"{est_wind_kmh:.1f} km/h at {min_dist_km:.0f} km from track",
             "contributionPct": round(0.25 * wind_component, 1),
-            "detail": f"Holland (1980) radial wind envelope from {event.stormName} ({event.imdClassification}).",
+            "detail": f"Holland (1980) radial wind envelope from {storm_name} ({imd_classification}).",
         },
         {
             "layer": "Coastal Elevation & Outfall Backwater Impedance",
@@ -416,9 +451,9 @@ def evaluate_compound_cyclone_flood_risk(
     ]
 
     return CompoundFloodRiskResponse(
-        cycloneId=event.id,
-        stormName=event.stormName,
-        imdCategory=event.imdCategory,
+        cycloneId=storm_id,
+        stormName=storm_name,
+        imdCategory=imd_category,
         targetLocation=target_name,
         state=target_state,
         latitude=target_lat,
@@ -437,11 +472,10 @@ def evaluate_compound_cyclone_flood_risk(
         compoundDrivers=compound_drivers,
         operationalRecommendation=recommendation,
         integrationArchitectureNote=(
-            "VALIDATED BRIDGE ARCHITECTURE: Cyclone windSpeed and pressureHpa are NOT injected into the 15-feature "
-            "hydrological flood model (which is trained strictly on rainfall, DEM elevation/slope/TWI, NDWI/NDVI, "
-            "and urban drainage features). Instead, cyclone radial rainband accumulation (24h/72h mm) and coastal "
+            "VALIDATED BRIDGE ARCHITECTURE: Cyclone windSpeed and pressureHpa are NOT injected into the "
+            "hydrological flood model. Instead, cyclone radial rainband accumulation (24h/72h mm) and coastal "
             "DEM elevation are evaluated by `predict_flood_risk_ensemble()`, and combined with cyclonic wind & "
             "coastal outfall backwater impedance in the Compound Risk Super-Stack."
         ),
-        provenance=detail.provenance,
+        provenance=provenance,
     )

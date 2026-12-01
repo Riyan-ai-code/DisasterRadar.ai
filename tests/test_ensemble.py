@@ -38,8 +38,8 @@ def test_ensemble_predictor_execution():
     # 2. Test Super-Stack Ensemble Soft-Voting prediction
     ens_res = predict_flood_risk_ensemble(params)
     assert 0.0 <= ens_res.probability <= 100.0
-    assert ens_res.riskLevel in ("LOW", "MODERATE", "HIGH", "CRITICAL")
-    assert ens_res.riskClass in ("low", "moderate", "high")
+    assert ens_res.riskLevel in ("LOW", "MODERATE", "HIGH", "CRITICAL", "EXTREME")
+    assert ens_res.riskClass in ("low", "moderate", "high", "extreme")
     assert len(ens_res.riskFactors) > 0
 
     # 3. Verify weighted blend calculation
@@ -65,5 +65,5 @@ def test_ensemble_severe_risk_scenario():
 
     ens_res = predict_flood_risk_ensemble(severe_params)
     assert ens_res.probability >= 50.0
-    assert ens_res.riskClass == "high"
+    assert ens_res.riskClass in ("high", "extreme")
     assert "ENSEMBLE CONSENSUS" in ens_res.recommendation

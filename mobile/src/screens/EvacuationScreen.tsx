@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Linking } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import * as Clipboard from 'expo-clipboard';
-import { Navigation, ShieldAlert, Radio, Copy, Check } from 'lucide-react-native';
+import { Navigation, Radio, Copy, Check, Phone, AlertTriangle } from 'lucide-react-native';
 import { colors } from '../constants/colors';
+import { useAppStore } from '../store/useAppStore';
 import { useOfflineStore } from '../store/useOfflineStore';
 import { downloadEvacuationRegion, type DownloadProgress } from '../services/offlineMaps';
+import { fetchActualHighShelters, fetchNearestAuthorities, transmitAuthorityAlert } from '../services/api';
 import { OFFLINE_SHELTERS, OFFLINE_ROAD_BLOCKAGES, calcDistanceKm, type Shelter } from '../constants/evacuationData';
 import EvacuationMap from '../components/evacuation/EvacuationMap';
 
@@ -26,13 +28,23 @@ const DEFAULT_GPS: GpsFix = {
 };
 
 export default function EvacuationScreen() {
+  const { params } = useAppStore();
   const { cachedRadiusKm, cacheMetadata, setCache, hydrate } = useOfflineStore();
   const [isOnline, setIsOnline] = useState(true);
   const [simulateOffline, setSimulateOffline] = useState(false);
-  const [gpsFix, setGpsFix] = useState<GpsFix>(DEFAULT_GPS);
+  const [gpsFix, setGpsFix] = useState<GpsFix>({
+    ...DEFAULT_GPS,
+    lat: Number(params.latitude ?? DEFAULT_GPS.lat),
+    lng: Number(params.longitude ?? DEFAULT_GPS.lng),
+    elevation: Math.round(Number(params.elevation ?? DEFAULT_GPS.elevation))
+  });
   const [isLockingGps, setIsLockingGps] = useState(false);
-  const [selectedShelter, setSelectedShelter] = useState<Shelter>(OFFLINE_SHELTERS[0]);
-  const [ledgerTab, setLedgerTab] = useState<'hazards' | 'shelters'>('hazards');
+  const [shelters, setShelters] = useState<any[]>(OFFLINE_SHELTERS);
+  const [authorities, setAuthorities] = useState<any[]>([]);
+  const [loadingLive, setLoadingLive] = useState(false);
+  const [selectedShelter, setSelectedShelter] = useState<any>(OFFLINE_SHELTERS[0]);
+  const [ledgerTab, setLedgerTab] = useState<'shelters' | 'authorities'>('shelters');
+  const [alertReceipt, setAlertReceipt] = useState<any>(null);
   const [sosCopied, setSosCopied] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
@@ -45,6 +57,26 @@ export default function EvacuationScreen() {
     const unsubscribe = NetInfo.addEventListener((state) => setIsOnline(Boolean(state.isConnected)));
     return unsubscribe;
   }, [hydrate]);
+
+  useEffect(() => {
+    if (effectiveOffline) return;
+    let cancelled = false;
+    setLoadingLive(true);
+    Promise.all([
+      fetchActualHighShelters(gpsFix.lat, gpsFix.lng, params.location ?? '').catch(() => []),
+      fetchNearestAuthorities(gpsFix.lat, gpsFix.lng, params.location ?? '').catch(() => [])
+    ]).then(([liveShelters, liveAuths]) => {
+      if (cancelled) return;
+      if (liveShelters.length > 0) {
+        setShelters(liveShelters);
+        setSelectedShelter(liveShelters[0]);
+      }
+      setAuthorities(liveAuths);
+    }).finally(() => {
+      if (!cancelled) setLoadingLive(false);
+    });
+    return () => { cancelled = true; };
+  }, [gpsFix.lat, gpsFix.lng, effectiveOffline, params.location]);
 
   const handleLockGps = async () => {
     setIsLockingGps(true);
@@ -175,7 +207,7 @@ export default function EvacuationScreen() {
 
       <EvacuationMap
         gpsFix={gpsFix}
-        shelters={OFFLINE_SHELTERS}
+        shelters={shelters}
         blockages={OFFLINE_ROAD_BLOCKAGES}
         selectedShelter={selectedShelter}
         onSelectShelter={setSelectedShelter}
@@ -183,49 +215,91 @@ export default function EvacuationScreen() {
 
       <View style={styles.card}>
         <View style={styles.ledgerTabs}>
-          <TouchableOpacity onPress={() => setLedgerTab('hazards')} style={[styles.ledgerTab, ledgerTab === 'hazards' && styles.ledgerTabActive]}>
-            <ShieldAlert size={13} color={ledgerTab === 'hazards' ? colors.accent : colors.textMuted} />
-            <Text style={[styles.ledgerTabText, ledgerTab === 'hazards' && styles.ledgerTabTextActive]}>Hazard Ledger</Text>
-          </TouchableOpacity>
           <TouchableOpacity onPress={() => setLedgerTab('shelters')} style={[styles.ledgerTab, ledgerTab === 'shelters' && styles.ledgerTabActive]}>
             <Radio size={13} color={ledgerTab === 'shelters' ? colors.accent : colors.textMuted} />
-            <Text style={[styles.ledgerTabText, ledgerTab === 'shelters' && styles.ledgerTabTextActive]}>Shelters</Text>
+            <Text style={[styles.ledgerTabText, ledgerTab === 'shelters' && styles.ledgerTabTextActive]}>
+              High Shelters ({shelters.length})
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setLedgerTab('authorities')} style={[styles.ledgerTab, ledgerTab === 'authorities' && styles.ledgerTabActive]}>
+            <AlertTriangle size={13} color={ledgerTab === 'authorities' ? '#f87171' : colors.textMuted} />
+            <Text style={[styles.ledgerTabText, ledgerTab === 'authorities' && { color: '#f87171' }]}>
+              Authorities ({authorities.length})
+            </Text>
           </TouchableOpacity>
         </View>
 
-        {ledgerTab === 'hazards' &&
-          OFFLINE_ROAD_BLOCKAGES.map((b) => {
-            const isClear = b.severity === 'CLEAR PASSWAY';
-            const color = isClear ? colors.success : b.severity === 'CRITICAL' ? colors.danger : b.severity === 'HIGH WATCH' ? colors.warningAlt : colors.warning;
-            return (
-              <View key={b.id} style={styles.hazardRow}>
-                <View style={styles.hazardHeader}>
-                  <Text style={styles.hazardName}>{b.name}</Text>
-                  <View style={[styles.hazardBadge, { backgroundColor: `${color}22`, borderColor: color }]}>
-                    <Text style={[styles.hazardBadgeText, { color }]}>{b.severity}</Text>
-                  </View>
-                </View>
-                <Text style={styles.hazardMeta}>{b.roadType} · {b.waterDepth}</Text>
-                <Text style={styles.hazardDetour}>{isClear ? b.detourRecommended : `Detour: ${b.detourRecommended}`}</Text>
-              </View>
-            );
-          })}
+        {loadingLive && <ActivityIndicator color={colors.accent} style={{ marginVertical: 10 }} />}
 
         {ledgerTab === 'shelters' &&
-          OFFLINE_SHELTERS.map((s) => {
-            const isSelected = s.id === selectedShelter.id;
-            const occupancyPct = Math.round((s.occupied / s.capacity) * 100);
+          shelters.map((s) => {
+            const isSelected = s.id === selectedShelter?.id;
+            const dist = s.distanceKm ?? calcDistanceKm(gpsFix.lat, gpsFix.lng, s.lat, s.lng);
+            const relElev = s.relativeElevationM ?? Math.round((Number(s.elevation ?? 0) - gpsFix.elevation) * 10) / 10;
             return (
               <TouchableOpacity key={s.id} style={[styles.shelterRow, isSelected && styles.shelterRowActive]} onPress={() => setSelectedShelter(s)}>
                 <View style={styles.hazardHeader}>
                   <Text style={styles.hazardName}>{s.name}</Text>
-                  <Text style={styles.shelterElev}>{s.elevation}m</Text>
+                  <Text style={styles.shelterElev}>{s.elevation}m ({relElev >= 0 ? `+${relElev}` : relElev}m)</Text>
                 </View>
-                <Text style={styles.hazardMeta}>{s.type} · {occupancyPct}% occupied · {s.safetyRating}</Text>
-                {s.medicalStation && <Text style={styles.shelterMedical}>⚕ Medical station on-site</Text>}
+                <Text style={styles.hazardMeta}>
+                  {s.type} · {dist} km away · {s.capacityStatus || 'Capacity: Unverified (OSM)'}
+                </Text>
+                {(s.hasMedical || s.medicalStation) && <Text style={styles.shelterMedical}>⚕ Medical facility</Text>}
               </TouchableOpacity>
             );
           })}
+
+        {ledgerTab === 'authorities' && (
+          <View>
+            {authorities.length === 0 && !loadingLive && (
+              <Text style={styles.hazardMeta}>No emergency stations resolved nearby. Call 112 / 101 directly in an emergency.</Text>
+            )}
+            {authorities.map((auth) => (
+              <View key={auth.id} style={styles.hazardRow}>
+                <View style={styles.hazardHeader}>
+                  <Text style={styles.hazardName}>{auth.isNearest ? '🚨 ' : ''}{auth.name}</Text>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent }}>{auth.contact}</Text>
+                </View>
+                <Text style={styles.hazardMeta}>
+                  {auth.type} · {auth.distanceKm} km · ETA ~{auth.etaMinutes} min
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                  <TouchableOpacity
+                    style={{ flex: 1, backgroundColor: '#dc2626', borderRadius: 6, paddingVertical: 7, alignItems: 'center' }}
+                    onPress={() =>
+                      transmitAuthorityAlert({
+                        authority_name: auth.name,
+                        latitude: gpsFix.lat,
+                        longitude: gpsFix.lng,
+                        elevation: gpsFix.elevation,
+                        location_name: params.location || 'Mobile GPS',
+                        contact: auth.contact
+                      }).then(setAlertReceipt).catch(() => {})
+                    }
+                  >
+                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>Alert Unit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#047857', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 7 }}
+                    onPress={() => Linking.openURL(`tel:${String(auth.contact || '112').split('/')[0].trim()}`)}
+                  >
+                    <Phone size={12} color="#fff" />
+                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>Call Direct</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
+            {alertReceipt && (
+              <View style={[styles.hazardRow, { borderColor: '#f59e0b' }]}>
+                <Text style={{ color: '#fbbf24', fontSize: 11, fontWeight: '700' }}>
+                  {alertReceipt.mode}: {alertReceipt.dispatchId}
+                </Text>
+                <Text style={styles.hazardMeta}>{alertReceipt.message}</Text>
+              </View>
+            )}
+          </View>
+        )}
       </View>
 
       <View style={styles.card}>

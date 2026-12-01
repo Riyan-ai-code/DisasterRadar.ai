@@ -2832,5 +2832,265 @@ html, body {
   animation: voiceWaveBounce 0.8s ease-in-out infinite alternate;
 }
 
+/* ==========================================================================
+   3D SPATIAL & INTERACTIVE WEB / APP DESIGN ENGINE
+   - Hardware-accelerated 3D perspective card tilt (--rx, --ry, --tz)
+   - Cursor-tracking holographic specular spotlight (--mx, --my)
+   - Multi-layered 3D glassmorphic bevels & Z-axis icon levitation
+   - Tactile 3D extruded buttons with physical press physics
+   - Interactive ambient cursor aura & 3D perspective grid backdrop
+   ========================================================================== */
+
+:root {
+  --global-mx: 50%;
+  --global-my: 30%;
+}
+
+/* Interactive Ambient 3D Spatial Backdrop */
+.main-wrapper {
+  position: relative;
+  background-color: #050811;
+  background-image:
+    radial-gradient(850px circle at var(--global-mx) var(--global-my), rgba(2, 132, 199, 0.11), transparent 55%),
+    radial-gradient(600px circle at 85% 15%, rgba(168, 85, 247, 0.07), transparent 50%),
+    linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+  background-attachment: local;
+  perspective: 1200px;
+}
+
+.dashboard-content,
+.top-metrics-grid,
+.main-grid,
+.bottom-split-grid {
+  transform-style: preserve-3d;
+}
+
+/* 3D Interactive Cards, Hero & Panels */
+.card,
+.metric-card,
+.command-hero-section,
+.hud-card,
+.about-box {
+  position: relative;
+  transform-style: preserve-3d;
+  transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translate3d(0, 0, var(--tz, 0px));
+  transition:
+    transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.3s ease;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 2px rgba(2, 132, 199, 0.14),
+    0 14px 34px -8px rgba(0, 0, 0, 0.68),
+    0 4px 12px rgba(0, 0, 0, 0.4);
+  will-change: transform, box-shadow;
+}
+
+/* Faster response while actively tracking pointer */
+.card.is-3d-hovered,
+.metric-card.is-3d-hovered,
+.command-hero-section.is-3d-hovered,
+.hud-card.is-3d-hovered,
+.about-box.is-3d-hovered {
+  transition:
+    transform 0.09s ease-out,
+    box-shadow 0.25s ease,
+    border-color 0.2s ease;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  box-shadow:
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.26),
+    inset 0 -2px 8px rgba(56, 189, 248, 0.18),
+    0 24px 52px -10px rgba(0, 0, 0, 0.82),
+    0 0 28px rgba(56, 189, 248, 0.18);
+  z-index: 5;
+}
+
+/* Cursor-Following Holographic Specular Glare Overlay */
+.card::after,
+.metric-card::after,
+.command-hero-section::after,
+.about-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    460px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(56, 189, 248, 0.15),
+    rgba(168, 85, 247, 0.05) 38%,
+    transparent 68%
+  );
+  opacity: var(--glare-alpha, 0);
+  transition: opacity 0.28s ease;
+  z-index: 1;
+}
+
+/* Z-Axis Floating Pop for Inner 3D Badges, Gauges & Icons */
+.metric-card.is-3d-hovered .donut-gauge-container,
+.metric-card.is-3d-hovered .risk-icon-wrapper,
+.metric-card.is-3d-hovered .location-pin-icon {
+  transform: translateZ(22px) scale(1.07);
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.55));
+}
+
+.donut-gauge-container,
+.risk-icon-wrapper,
+.location-pin-icon,
+.brand-logo-icon {
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), filter 0.32s ease, box-shadow 0.32s ease;
+}
+
+.brand-logo-icon {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.4),
+    0 4px 0 #0369a1,
+    0 8px 18px rgba(2, 132, 199, 0.45);
+}
+
+.brand-header:hover .brand-logo-icon {
+  transform: perspective(400px) rotateY(-12deg) rotateX(8deg) translateY(-2px) scale(1.06);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.55),
+    0 6px 0 #0369a1,
+    0 12px 24px rgba(56, 189, 248, 0.6);
+}
+
+/* Tactile 3D Extruded Buttons */
+.primary-cta-btn,
+.predict-btn,
+.hud-analyze-btn {
+  position: relative;
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 4px 0 #075985,
+    0 8px 20px rgba(2, 132, 199, 0.42);
+  transform: translateY(0);
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.16s ease;
+}
+
+.primary-cta-btn:hover,
+.predict-btn:hover:not(:disabled),
+.hud-analyze-btn:hover {
+  transform: translateY(-3px) scale(1.02);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.5),
+    0 6px 0 #075985,
+    0 14px 28px rgba(56, 189, 248, 0.55);
+  filter: brightness(1.07);
+}
+
+.primary-cta-btn:active,
+.predict-btn:active:not(:disabled),
+.hud-analyze-btn:active {
+  transform: translateY(2px) scale(0.99);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 1px 0 #075985,
+    0 4px 10px rgba(2, 132, 199, 0.35);
+}
+
+.secondary-cta-btn {
+  position: relative;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.92) 0%, rgba(15, 23, 42, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 0 rgba(2, 6, 23, 0.9),
+    0 8px 18px rgba(0, 0, 0, 0.45);
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.18s ease;
+}
+
+.secondary-cta-btn:hover {
+  transform: translateY(-3px) scale(1.02);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    0 6px 0 rgba(2, 6, 23, 0.95),
+    0 14px 26px rgba(56, 189, 248, 0.24);
+}
+
+.secondary-cta-btn:active {
+  transform: translateY(2px) scale(0.99);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 0 rgba(2, 6, 23, 0.9);
+}
+
+/* 3D Interactive Sidebar Navigation Pills */
+.nav-item {
+  position: relative;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
+}
+
+.nav-item:hover {
+  transform: translateX(5px) translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    -3px 4px 14px rgba(2, 132, 199, 0.22);
+}
+
+.nav-item.active {
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.35),
+    0 3px 0 #075985,
+    0 8px 20px rgba(2, 132, 199, 0.45);
+  transform: translateX(4px);
+}
+
+/* 3D Interactive Input Rows & Bar Tracks */
+.params-table tr {
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+
+.params-table tr:hover {
+  transform: translateX(4px);
+  background-color: rgba(56, 189, 248, 0.08);
+}
+
+.factor-bar-track,
+.risk-bar-track {
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.7),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.factor-bar-fill,
+.risk-bar-fill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 0 10px rgba(56, 189, 248, 0.35);
+}
+
+/* 3D Elevated Map Frame */
+.map-container-wrapper {
+  box-shadow:
+    inset 0 0 24px rgba(0, 0, 0, 0.75),
+    0 10px 28px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(56, 189, 248, 0.24);
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.map-container-wrapper:hover {
+  box-shadow:
+    inset 0 0 20px rgba(0, 0, 0, 0.65),
+    0 14px 36px rgba(2, 132, 199, 0.25),
+    0 0 0 1.5px rgba(56, 189, 248, 0.45);
+}
+
+
 
 

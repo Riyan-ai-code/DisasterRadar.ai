@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import Forecast7DayStudio from './Forecast7DayStudio';
 import {
   geocodeLocation,
   fetchGlobalLiveTelemetry,
@@ -6,7 +7,9 @@ import {
   predictStressScenario,
   compareModelPredictions,
   reverseGeocodeCoords,
-  submitGroundTruthReport
+  submitGroundTruthReport,
+  fetchLocationAccuracy,
+  fetchLocation7DayForecast
 } from '../services/api';
 
 export default function PredictRiskView({
@@ -21,7 +24,8 @@ export default function PredictRiskView({
   prediction: initialPrediction,
   onBackToDashboard,
   onLocationChange,
-  onOpenPerformance
+  onOpenPerformance,
+  onOpenTimeline
 }) {
   // 1. Live Ground Telemetry for active physical location (preserved strictly from satellites & Copernicus DEM)
   const [liveParams, setLiveParams] = useState(initialParams || {
@@ -30,13 +34,14 @@ export default function PredictRiskView({
     temperature: 21.2,
     humidity: 78,
     windSpeed: 12,
-    pressure: 910,
-    elevation: 897,
-    latitude: currentLocation?.lat || 12.9603,
-    longitude: currentLocation?.lng || 77.7151,
+    pressure: 1010,
+    elevation: currentLocation?.elevation ?? 900.0,
+    latitude: currentLocation?.lat ?? 12.9716,
+    longitude: currentLocation?.lng ?? 77.5946,
     location: currentLocation?.name || 'Bengaluru, Karnataka',
     drainageCapacity: 45,
-    ndwi: 0.12
+    slope: 2.5,
+    ndwi: -0.25
   });
   const [livePrediction, setLivePrediction] = useState(initialPrediction || null);
 
@@ -45,6 +50,59 @@ export default function PredictRiskView({
   const [selectedScenario, setSelectedScenario] = useState('live'); // 'live' | 'cloudburst' | 'monsoon' | 'coastal' | 'dry' | 'custom'
   const [scenarioParams, setScenarioParams] = useState(null);
   const [scenarioPrediction, setScenarioPrediction] = useState(null);
+
+  // 3-Tab Studio Mode: 'live' (Today's Assessment & Simulator) | 'accuracy' (Today's Model Accuracy) | 'forecast7d' (7-Day Location-Trained Prediction)
+  const [studioTab, setStudioTab] = useState('live');
+  const [locationAccuracyData, setLocationAccuracyData] = useState(null);
+  const [locationForecastData, setLocationForecastData] = useState(null);
+  const [isLocLoading, setIsLocLoading] = useState(false);
+  const [locForecastScenario, setLocForecastScenario] = useState('synoptic');
+  const [selected7dDayIdx, setSelected7dDayIdx] = useState(1);
+
+  // Load location-wise accuracy metrics when 'accuracy' tab is selected or location changes
+  useEffect(() => {
+    let isMounted = true;
+    async function loadAccuracy() {
+      if (studioTab !== 'accuracy' && studioTab !== 'forecast7d') return;
+      setIsLocLoading(true);
+      try {
+        const loc = liveParams.location || (liveParams.latitude ? `Location (${Number(liveParams.latitude).toFixed(2)}°, ${Number(liveParams.longitude).toFixed(2)}°)` : 'Regional Basin');
+        const data = await fetchLocationAccuracy(loc, liveParams.latitude, liveParams.longitude);
+        if (isMounted) setLocationAccuracyData(data);
+      } catch (err) {
+        console.error('Failed to load location accuracy:', err);
+      } finally {
+        if (isMounted) setIsLocLoading(false);
+      }
+    }
+    loadAccuracy();
+    return () => { isMounted = false; };
+  }, [studioTab, liveParams.location, liveParams.latitude, liveParams.longitude]);
+
+  // Load 7-Day Location-Trained forecast when 'forecast7d' tab is selected or scenario/location changes
+  useEffect(() => {
+    let isMounted = true;
+    async function load7DayForecast() {
+      if (studioTab !== 'forecast7d') return;
+      setIsLocLoading(true);
+      try {
+        const loc = liveParams.location || `Location (${Number(liveParams.latitude || 12.97).toFixed(2)}°, ${Number(liveParams.longitude || 77.59).toFixed(2)}°)`;
+        const data = await fetchLocation7DayForecast(loc, liveParams, locForecastScenario === 'synoptic' ? null : locForecastScenario);
+        if (isMounted) {
+          setLocationForecastData(data);
+          if (data?.summary?.peak_day_index) {
+            setSelected7dDayIdx(data.summary.peak_day_index);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load 7-day location forecast:', err);
+      } finally {
+        if (isMounted) setIsLocLoading(false);
+      }
+    }
+    load7DayForecast();
+    return () => { isMounted = false; };
+  }, [studioTab, liveParams.location, liveParams.latitude, liveParams.longitude, locForecastScenario, liveParams.rainfall24h]);
 
   const [locationQuery, setLocationQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -60,22 +118,16 @@ export default function PredictRiskView({
   });
   const [homeLocation, setHomeLocation] = useState(() => {
     if (propHomeLocation && propHomeLocation.lat) {
-      if (propHomeLocation.isUserExplicitHome) return propHomeLocation;
-      const n = (propHomeLocation.name || '').toLowerCase();
-      if (!n.includes('guwahati') && !n.includes('boka') && !n.includes('boko') && !n.includes('bengaluru')) {
-        return propHomeLocation;
-      }
+      return propHomeLocation;
     }
     try {
       const saved = localStorage.getItem('disasterradar_home_location');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed?.isUserExplicitHome && parsed?.lat) return parsed;
-        const n = (parsed?.name || '').toLowerCase();
-        if (parsed?.lat && !n.includes('guwahati') && !n.includes('boka') && !n.includes('boko') && !n.includes('bengaluru')) return parsed;
+        if (parsed?.lat && parsed?.name && !parsed.name.toLowerCase().includes('kharupetia')) return parsed;
       }
     } catch (e) {}
-    return { name: 'Kharupetia, Assam', country: 'India', lat: 26.5181, lng: 92.1384 };
+    return { name: 'Bengaluru, Karnataka', country: 'India', lat: 12.9716, lng: 77.5946 };
   });
   const [locationTab, setLocationTab] = useState(propLocationTab || 'myLocation'); // 'myLocation' | 'explore'
   const [exploredLocation, setExploredLocation] = useState(propExploredLocation || null);
@@ -92,14 +144,7 @@ export default function PredictRiskView({
 
   useEffect(() => {
     if (propHomeLocation && propHomeLocation.lat) {
-      if (propHomeLocation.isUserExplicitHome) {
-        setHomeLocation(propHomeLocation);
-      } else {
-        const n = (propHomeLocation.name || '').toLowerCase();
-        if (!n.includes('guwahati') && !n.includes('boka') && !n.includes('boko') && !n.includes('bengaluru')) {
-          setHomeLocation(propHomeLocation);
-        }
-      }
+      setHomeLocation(propHomeLocation);
     }
   }, [propHomeLocation]);
 
@@ -341,19 +386,50 @@ export default function PredictRiskView({
     }
 
     const telemetry = await fetchGlobalLiveTelemetry(loc.lat, loc.lng);
+    const elevVal = !isNaN(Number(telemetry.elevation)) ? Number(telemetry.elevation) : 15.0;
+    const r24Val = !isNaN(Number(telemetry.rainfall24h)) ? Number(telemetry.rainfall24h) : 0.0;
+    const r72Val = !isNaN(Number(telemetry.rainfall72h)) ? Number(telemetry.rainfall72h) : 0.0;
+    const f25 = telemetry.features25 || {};
     const updated = {
       ...liveParams,
       location: `${loc.name}${loc.country ? ', ' + loc.country : ''}`.trim(),
       latitude: loc.lat,
       longitude: loc.lng,
-      rainfall24h: !isNaN(Number(telemetry.rainfall24h)) ? Number(telemetry.rainfall24h) : 0.0,
-      rainfall72h: !isNaN(Number(telemetry.rainfall72h)) ? Number(telemetry.rainfall72h) : 0.0,
+      dataSource: telemetry.source,
+      retrievedAtUtc: telemetry.retrievedAtUtc,
+      observationTimestamp: telemetry.observationTimestamp,
+      dataQualityStatus: telemetry.dataQualityStatus,
+      featureLineage: telemetry.featureLineage,
+      rainfall24h: r24Val,
+      rainfall72h: r72Val,
+      rainfall1h: telemetry.rainfall1h ?? f25.rainfall_1h ?? Number((r24Val * 0.22).toFixed(2)),
+      rainfall3h: telemetry.rainfall3h ?? f25.rainfall_3h ?? Number((r24Val * 0.45).toFixed(2)),
+      precipRatio: telemetry.precipRatio ?? f25.precip_ratio ?? (r72Val > 0 ? Number((r24Val / r72Val).toFixed(3)) : 0),
       currentRainfall: !isNaN(Number(telemetry.currentRainfall)) ? Number(telemetry.currentRainfall) : 0.0,
       isRaining: Boolean(telemetry.isRaining),
       temperature: !isNaN(Number(telemetry.temperature)) ? Number(telemetry.temperature) : 25.0,
       humidity: !isNaN(Number(telemetry.humidity)) ? Number(telemetry.humidity) : 60.0,
       pressure: !isNaN(Number(telemetry.pressure)) ? Number(telemetry.pressure) : 1013.0,
-      elevation: !isNaN(Number(telemetry.elevation)) ? Number(telemetry.elevation) : 15.0
+      elevation: elevVal,
+      slope: telemetry.slope ?? f25.slope ?? Math.round(Math.max(0.4, Math.min(12.0, elevVal / 28.0)) * 100) / 100,
+      twi: telemetry.twi ?? f25.twi ?? 6.8,
+      flowAccumulation: telemetry.flowAccumulation ?? f25.flow_accumulation ?? 18.5,
+      distanceToRiver: telemetry.distanceToRiver ?? f25.distance_to_river ?? 420.0,
+      drainageCapacity: telemetry.drainageCapacity ?? f25.drainage_capacity ?? 4.5,
+      urbanizationIndex: telemetry.urbanizationIndex ?? f25.urbanization_index ?? 7.0,
+      infrastructureDecay: telemetry.infrastructureDecay ?? f25.infrastructure_decay ?? 5.5,
+      disasterUnpreparedness: telemetry.disasterUnpreparedness ?? f25.disaster_unpreparedness ?? 5.5,
+      imperviousSurfaceRatio: telemetry.imperviousSurfaceRatio ?? f25.impervious_surface_ratio ?? 0.65,
+      distanceToDrain: telemetry.distanceToDrain ?? f25.distance_to_drain ?? 150.0,
+      drainageDensity: telemetry.drainageDensity ?? f25.drainage_density ?? 3.1,
+      landUseLandCover: telemetry.landUseLandCover ?? f25.land_use_land_cover ?? 5.0,
+      soilMoisture: telemetry.soilMoisture ?? f25.soil_moisture ?? 0.24,
+      waterLevel: telemetry.waterLevel ?? f25.water_level ?? 0.85,
+      drainageStress: telemetry.drainageStress ?? f25.drainage_stress ?? 0.12,
+      pondingHazard: telemetry.pondingHazard ?? f25.ponding_hazard ?? 4.5,
+      ndwi: telemetry.ndwi ?? f25.ndwi ?? Math.round(Math.min(0.45, -0.25 + (r24Val / 150.0)) * 100) / 100,
+      ndvi: telemetry.ndvi ?? f25.ndvi ?? 0.35,
+      waterContrast: telemetry.waterContrast ?? f25.water_contrast ?? -0.60
     };
 
     setLiveParams(updated);
@@ -365,13 +441,18 @@ export default function PredictRiskView({
     setIsLoading(true);
     setModelComparison(null);
     setCompareError(null);
+    const elevVal = !isNaN(Number(currentLiveParams.elevation)) ? Number(currentLiveParams.elevation) : 15.0;
+    const r24Val = !isNaN(Number(currentLiveParams.rainfall24h)) ? Number(currentLiveParams.rainfall24h) : 0.0;
     const safeParams = {
       ...currentLiveParams,
-      rainfall24h: !isNaN(Number(currentLiveParams.rainfall24h)) ? Number(currentLiveParams.rainfall24h) : 0.0,
+      rainfall24h: r24Val,
       rainfall72h: !isNaN(Number(currentLiveParams.rainfall72h)) ? Number(currentLiveParams.rainfall72h) : 0.0,
-      elevation: !isNaN(Number(currentLiveParams.elevation)) ? Number(currentLiveParams.elevation) : 15.0,
+      elevation: elevVal,
       humidity: !isNaN(Number(currentLiveParams.humidity)) ? Number(currentLiveParams.humidity) : 60.0,
-      temperature: !isNaN(Number(currentLiveParams.temperature)) ? Number(currentLiveParams.temperature) : 25.0
+      temperature: !isNaN(Number(currentLiveParams.temperature)) ? Number(currentLiveParams.temperature) : 25.0,
+      slope: !isNaN(Number(currentLiveParams.slope)) ? Number(currentLiveParams.slope) : Math.round(Math.max(0.4, Math.min(12.0, elevVal / 28.0)) * 100) / 100,
+      drainageCapacity: !isNaN(Number(currentLiveParams.drainageCapacity)) ? Number(currentLiveParams.drainageCapacity) : 45.0,
+      ndwi: !isNaN(Number(currentLiveParams.ndwi)) ? Number(currentLiveParams.ndwi) : Math.round(Math.min(0.45, -0.25 + (r24Val / 150.0)) * 100) / 100
     };
     try {
       const res = await predictFloodRisk(safeParams, engine);
@@ -388,12 +469,13 @@ export default function PredictRiskView({
       }
     } catch (e) {
       console.error('Live location prediction failed:', e);
+      setLivePrediction(null);
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Run backend formula prediction for STRESS-TEST SCENARIOS (strictly backend formula, real scenario on ML models)
+  // Run 25-Parameter Super-Stack ML Ensemble for STRESS-TEST & CUSTOM WHAT-IF SCENARIOS
   const handleRunScenarioPrediction = async (scenParams) => {
     setIsLoading(true);
     setModelComparison(null);
@@ -407,7 +489,13 @@ export default function PredictRiskView({
       temperature: !isNaN(Number(scenParams.temperature)) ? Number(scenParams.temperature) : 25.0
     };
     try {
-      const res = await predictStressScenario(safeParams);
+      // Evaluate directly through the 25-Parameter ML Super-Stack Ensemble (/api/predict) with fallback to /api/predict/stress
+      let res = null;
+      try {
+        res = await predictFloodRisk(safeParams, 'ensemble');
+      } catch {
+        res = await predictStressScenario(safeParams);
+      }
       if (res) {
         setScenarioPrediction(res);
       }
@@ -598,6 +686,78 @@ export default function PredictRiskView({
         </div>
       </div>
 
+      {/* ========================================================================= */}
+      {/* 3-TAB STUDIO NAVIGATION: LIVE SIMULATOR | TODAY'S ACCURACY | 7-DAY FORECAST */}
+      {/* ========================================================================= */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '12px',
+        background: '#090d16',
+        padding: '10px 16px',
+        borderRadius: '14px',
+        border: '1.5px solid rgba(56, 189, 248, 0.35)',
+        marginBottom: '20px',
+        boxShadow: '0 8px 25px rgba(0,0,0,0.6)'
+      }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setStudioTab('live')}
+            style={{
+              background: studioTab === 'live' ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)' : 'rgba(255, 255, 255, 0.05)',
+              color: studioTab === 'live' ? '#ffffff' : '#94a3b8',
+              border: studioTab === 'live' ? '1.5px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.1)',
+              padding: '10px 20px',
+              borderRadius: '10px',
+              fontSize: '0.88rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: studioTab === 'live' ? '0 4px 14px rgba(2, 132, 199, 0.45)' : 'none',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <span style={{ fontSize: '1.1rem' }}>⚡</span> Today's Live Assessment & Simulation
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStudioTab('forecast7d')}
+            style={{
+              background: studioTab === 'forecast7d' ? 'linear-gradient(135deg, #059669 0%, #047857 100%)' : 'rgba(16, 185, 129, 0.12)',
+              color: studioTab === 'forecast7d' ? '#ffffff' : '#34d399',
+              border: studioTab === 'forecast7d' ? '1.5px solid #10b981' : '1px solid rgba(16, 185, 129, 0.4)',
+              padding: '10px 20px',
+              borderRadius: '10px',
+              fontSize: '0.88rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              boxShadow: studioTab === 'forecast7d' ? '0 4px 14px rgba(5, 150, 105, 0.45)' : 'none',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <span style={{ fontSize: '1.1rem' }}>📅</span> 7-Day Location-Trained Prediction ({params.location?.split(',')[0] || 'Bangalore'})
+          </button>
+        </div>
+
+        <div style={{ fontSize: '0.80rem', color: '#94a3b8' }}>
+          Active Location: <strong style={{ color: '#38bdf8' }}>{params.location || 'Bengaluru, Karnataka'}</strong>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* TAB 1: TODAY'S LIVE ASSESSMENT & STRESS-TEST SIMULATOR                     */}
+      {/* ========================================================================= */}
+      {studioTab === 'live' && (
+        <>
       {/* TOP GLOBAL LOCATION BAR WITH 2-TAB SYSTEM */}
       <div style={{
         background: '#0b1120',
@@ -1348,6 +1508,133 @@ export default function PredictRiskView({
                 />
               </div>
             </div>
+
+            {/* Drainage Capacity (1-10 m3/s) */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', fontWeight: 700, color: '#f8fafc', marginBottom: '2px' }}>
+                <span>🚰 Drainage Capacity</span>
+                <span style={{ color: (params.drainageCapacity > 10 ? params.drainageCapacity / 10 : params.drainageCapacity) < 4.5 ? '#ef4444' : '#34d399' }}>
+                  {Number(params.drainageCapacity > 10 ? params.drainageCapacity / 10 : (params.drainageCapacity ?? 4.5)).toFixed(1)} / 10
+                </span>
+              </div>
+              <input
+                type="range"
+                min="1"
+                max="10"
+                step="0.5"
+                value={params.drainageCapacity > 10 ? Number((params.drainageCapacity / 10).toFixed(1)) : (params.drainageCapacity ?? 4.5)}
+                onChange={(e) => handleSliderChange('drainageCapacity', parseFloat(e.target.value))}
+                style={{ width: '100%', accentColor: '#10b981' }}
+              />
+            </div>
+
+            {/* Soil Moisture (0.05-0.95 m3/m3) */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', fontWeight: 700, color: '#f8fafc', marginBottom: '2px' }}>
+                <span>🌱 Soil Moisture</span>
+                <span style={{ color: (params.soilMoisture ?? 0.24) > 0.65 ? '#ef4444' : '#38bdf8' }}>
+                  {Number(params.soilMoisture ?? 0.24).toFixed(2)} m³/m³
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.05"
+                max="0.95"
+                step="0.05"
+                value={params.soilMoisture ?? 0.24}
+                onChange={(e) => handleSliderChange('soilMoisture', parseFloat(e.target.value))}
+                style={{ width: '100%', accentColor: '#38bdf8' }}
+              />
+            </div>
+
+            {/* River / Canal Stage Water Level (0.2-6.5m) */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', fontWeight: 700, color: '#f8fafc', marginBottom: '2px' }}>
+                <span>🌊 River/Canal Stage</span>
+                <span style={{ color: (params.waterLevel ?? 0.85) > 2.2 ? '#ef4444' : '#38bdf8' }}>
+                  {Number(params.waterLevel ?? 0.85).toFixed(2)} m
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.2"
+                max="6.5"
+                step="0.2"
+                value={params.waterLevel ?? 0.85}
+                onChange={(e) => handleSliderChange('waterLevel', parseFloat(e.target.value))}
+                style={{ width: '100%', accentColor: '#0284c7' }}
+              />
+            </div>
+
+            {/* Topographic Wetness Index TWI & Terrain Slope */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.73rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '2px' }}>
+                  <span>📐 TWI</span>
+                  <span>{Number(params.twi ?? 6.8).toFixed(1)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="2"
+                  max="17"
+                  step="0.5"
+                  value={params.twi ?? 6.8}
+                  onChange={(e) => handleSliderChange('twi', parseFloat(e.target.value))}
+                  style={{ width: '100%', accentColor: '#c084fc' }}
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.73rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '2px' }}>
+                  <span>🏙️ Urban</span>
+                  <span>{Number(params.urbanizationIndex ?? 7.0).toFixed(1)}/10</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max="10"
+                  step="0.5"
+                  value={params.urbanizationIndex ?? 7.0}
+                  onChange={(e) => handleSliderChange('urbanizationIndex', parseFloat(e.target.value))}
+                  style={{ width: '100%', accentColor: '#f59e0b' }}
+                />
+              </div>
+            </div>
+
+            {/* Sentinel-2 NDWI & Infrastructure Decay */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.73rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '2px' }}>
+                  <span>🛰️ NDWI</span>
+                  <span>{Number(params.ndwi ?? -0.25).toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="-0.55"
+                  max="0.60"
+                  step="0.05"
+                  value={params.ndwi ?? -0.25}
+                  onChange={(e) => handleSliderChange('ndwi', parseFloat(e.target.value))}
+                  style={{ width: '100%', accentColor: '#38bdf8' }}
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.73rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '2px' }}>
+                  <span>🧱 Drain Decay</span>
+                  <span>{Number(params.infrastructureDecay ?? 5.5).toFixed(1)}/10</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max="10"
+                  step="0.5"
+                  value={params.infrastructureDecay ?? 5.5}
+                  onChange={(e) => handleSliderChange('infrastructureDecay', parseFloat(e.target.value))}
+                  style={{ width: '100%', accentColor: '#ef4444' }}
+                />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1445,12 +1732,51 @@ export default function PredictRiskView({
               lineHeight: 1.35
             }}>
               <span style={{ color: activeMode === 'scenario' ? '#38bdf8' : '#34d399', fontWeight: 700 }}>
-                {activeMode === 'scenario' ? '🧪 Stress Mode Active:' : '📡 Real-Time Telemetry:'}
+                {activeMode === 'scenario' ? '🧪 25-Parameter What-If ML Active:' : '📡 25-Parameter Real-Time ML Telemetry:'}
               </span>{' '}
-              {activeMode === 'scenario'
-                ? 'Stress-test probabilities are evaluated strictly through the calibrated hydrological formula engine without overriding live location ML telemetry.'
-                : 'Live ground forecasts are inferred strictly through the production ML ensemble models (Optuna XGBoost & Random Forest Bagging).'}
+              All 25 canonical parameters (Hydrology &amp; Storm, Urban Infrastructure, Topography &amp; Terrain, and Spectral &amp; Canopy) are evaluated through the Super-Stack Ensemble (60% Random Forest + 40% XGBoost). Adjusting any parameter dynamically recalculates the 25-feature vector and flood probability.
             </div>
+
+            {/* Live 25-Parameter Feature Vector Grid */}
+            {prediction?.features25 && (
+              <div style={{
+                marginTop: '10px',
+                padding: '9px 11px',
+                background: '#080d1a',
+                borderRadius: '8px',
+                border: '1px solid rgba(56, 189, 248, 0.28)'
+              }}>
+                <div style={{ fontSize: '0.67rem', fontWeight: 900, color: '#38bdf8', marginBottom: '6px', textTransform: 'uppercase' }}>
+                  🔬 Live 25-Parameter Feature Vector (FEATURE_25_SCHEMA • 25/25 Active)
+                </div>
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  gap: '4px',
+                  fontSize: '0.61rem'
+                }}>
+                  {Object.entries(prediction.features25).map(([fKey, fVal]) => (
+                    <div
+                      key={fKey}
+                      style={{
+                        padding: '3px 6px',
+                        background: '#0f172a',
+                        borderRadius: '4px',
+                        border: '1px solid rgba(148, 163, 184, 0.14)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '4px'
+                      }}
+                    >
+                      <span style={{ color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {fKey}
+                      </span>
+                      <strong style={{ color: '#f8fafc' }}>{fVal}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* SECTION 2: MUNICIPAL STORM DRAINAGE & CANAL INFRASTRUCTURE MONITOR */}
@@ -1631,7 +1957,7 @@ export default function PredictRiskView({
             </div>
 
             {/* Big Probability Number & Meter */}
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '4px' }}>
               <span style={{ fontSize: '3.2rem', fontWeight: 900, color: isBreached ? '#ef4444' : '#10b981', lineHeight: 1 }}>
                 {prob}%
               </span>
@@ -1639,6 +1965,20 @@ export default function PredictRiskView({
                 {activeMode === 'scenario' ? 'Simulated Inundation Probability' : 'Inundation Probability'}
               </span>
             </div>
+
+            {/* Calibrated Conformal Prediction Interval */}
+            {(displayPrediction?.conformalInterval || livePrediction?.conformalInterval) && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', background: 'rgba(56, 189, 248, 0.10)', border: '1px solid rgba(56, 189, 248, 0.30)', borderRadius: '6px', marginBottom: '12px', fontSize: '0.74rem', flexWrap: 'wrap' }}>
+                <span style={{ color: '#38bdf8', fontWeight: 700 }}>🎯 95% Conformal Confidence:</span>
+                <span style={{ color: '#f8fafc', fontWeight: 800 }}>
+                  [{(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).lower}% — {(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).upper}%]
+                </span>
+                <span style={{ color: '#94a3b8', fontSize: '0.68rem' }}>
+                  (±{(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).margin}% • {(displayPrediction?.conformalInterval || livePrediction?.conformalInterval).uncertaintyTier} Uncertainty)
+                </span>
+              </div>
+            )}
+
 
             {/* Threshold Bar with Solid Single Color */}
             <div style={{ width: '100%', height: '10px', background: '#1e293b', borderRadius: '5px', overflow: 'hidden', position: 'relative', marginBottom: '14px' }}>
@@ -1695,6 +2035,38 @@ export default function PredictRiskView({
               </strong>
               {displayPrediction?.lifeSafetyDirective || (isBreached ? 'Execute vertical evacuation to second floor. Disconnect power. Dial 112 for disaster emergency response.' : 'Conditions normal. Routine drainage monitoring.')}
             </div>
+
+            {/* Actionable Interventions (AI What-If Solver) */}
+            {Array.isArray(displayPrediction?.counterfactualInterventions) && displayPrediction.counterfactualInterventions.length > 0 && (
+              <div style={{ background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '8px', padding: '12px', marginTop: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#34d399', letterSpacing: '0.04em' }}>
+                    ⚡ ACTIONABLE INTERVENTIONS (AI WHAT-IF SOLVER)
+                  </span>
+                  <span style={{ fontSize: '0.66rem', color: '#94a3b8' }}>Target: Safe Green Haven</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {displayPrediction.counterfactualInterventions.map((ci, idx) => (
+                    <div key={idx} style={{ background: '#0b1120', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '6px', padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                      <div style={{ maxWidth: '70%' }}>
+                        <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#f8fafc' }}>{ci.action}</div>
+                        <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                          Adjustment: <strong style={{ color: '#38bdf8' }}>{ci.recommendedValue}</strong> (Current: {ci.currentValue})
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#10b981', background: 'rgba(16, 185, 129, 0.15)', padding: '2px 6px', borderRadius: '4px' }}>
+                          -{ci.estimatedRiskReduction}% Risk
+                        </span>
+                        <div style={{ fontSize: '0.66rem', color: '#34d399', marginTop: '2px', fontWeight: 600 }}>
+                          → {ci.projectedRisk}% ({ci.targetZone})
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Active Live Location Reference Card (Shown when testing a simulation scenario) */}
@@ -1713,10 +2085,10 @@ export default function PredictRiskView({
                   </div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '2px' }}>
                     <span style={{ fontSize: '1.4rem', fontWeight: 900, color: (livePrediction?.probability || 0) >= 50 ? '#ef4444' : '#10b981' }}>
-                      {livePrediction ? livePrediction.probability : 2.4}%
+                      {livePrediction ? `${livePrediction.probability}%` : 'Unavailable'}
                     </span>
                     <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
-                      {livePrediction?.riskLevel || 'LOW RISK'} • {liveParams.rainfall24h} mm live 24h rain
+                      {livePrediction?.riskLevel || 'API data or prediction unavailable'} • {liveParams.rainfall24h} mm reported 24h rain
                     </span>
                   </div>
                 </div>
@@ -1765,90 +2137,6 @@ export default function PredictRiskView({
             </div>
           </div>
 
-          {/* Multi-Model Consensus & Comparison: XGBoost vs Random Forest vs Super-Stack */}
-          <div style={{ background: '#0b1120', border: '1px solid rgba(56, 189, 248, 0.18)', borderRadius: '14px', padding: '20px', boxShadow: '0 8px 30px rgba(0,0,0,0.5)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: modelComparison || compareError ? '14px' : '0', flexWrap: 'wrap', gap: '10px' }}>
-              <div>
-                <h4 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#f8fafc', margin: 0 }}>
-                  Multi-Model Consensus & Comparison
-                </h4>
-                <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                  Evaluates all 3 architectures simultaneously on active telemetry
-                </div>
-              </div>
-              <button
-                onClick={handleCompareModels}
-                disabled={isComparing}
-                style={{
-                  background: 'rgba(56, 189, 248, 0.12)',
-                  border: '1px solid rgba(56, 189, 248, 0.35)',
-                  color: '#38bdf8',
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  borderRadius: '8px',
-                  padding: '6px 14px',
-                  cursor: isComparing ? 'default' : 'pointer',
-                  opacity: isComparing ? 0.6 : 1
-                }}
-              >
-                {isComparing ? 'Running 3 Engines...' : '⚡ Compare All 3 Models'}
-              </button>
-            </div>
-
-            {compareError && (
-              <div style={{ fontSize: '0.78rem', color: '#f87171' }}>{compareError}</div>
-            )}
-
-            {modelComparison && (
-              <div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', marginBottom: '12px' }}>
-                  {modelComparison.predictions.map((mp) => {
-                    const isEns = mp.modelId.includes('ensemble');
-                    return (
-                      <div key={mp.modelId} style={{
-                        background: isEns ? 'rgba(168, 85, 247, 0.08)' : '#0f172a',
-                        border: isEns ? '1px solid rgba(168, 85, 247, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
-                        borderRadius: '10px',
-                        padding: '12px 10px'
-                      }}>
-                        <div style={{ fontSize: '0.64rem', color: isEns ? '#c084fc' : '#94a3b8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                          {mp.modelName}
-                        </div>
-                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#f8fafc', margin: '4px 0' }}>
-                          {mp.probability}%
-                        </div>
-                        <div style={{
-                          display: 'inline-block',
-                          fontSize: '0.68rem',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          color: mp.riskClass === 'high' ? '#ef4444' : (mp.riskClass === 'moderate' ? '#eab308' : '#10b981'),
-                          background: mp.riskClass === 'high' ? 'rgba(239, 68, 68, 0.15)' : (mp.riskClass === 'moderate' ? 'rgba(234, 179, 8, 0.15)' : 'rgba(16, 185, 129, 0.15)')
-                        }}>
-                          {mp.riskLevel}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div style={{ fontSize: '0.76rem', color: '#cbd5e1', background: 'rgba(255,255,255,0.03)', padding: '10px 14px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                  <span style={{ fontWeight: 800, color: modelComparison.agreement === 'Consensus' ? '#34d399' : '#f59e0b' }}>
-                    Status: {modelComparison.agreement}
-                  </span>
-                  {' — '}
-                  <span>Spread Delta: {modelComparison.probabilityDelta}%.</span>
-                  {' '}
-                  <span style={{ color: '#94a3b8' }}>
-                    {modelComparison.agreement === 'Consensus'
-                      ? 'Unanimous decision boundary reached across all algorithms.'
-                      : 'Tree decision boundaries diverge — consider Super-Stack weighted consensus as authority.'}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
           {/* Civic Recommendation */}
           <div style={{
             background: isBreached ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)',
@@ -1868,6 +2156,22 @@ export default function PredictRiskView({
           </div>
         </div>
       </div>
+      </>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 3: 7-DAY LOCATION-TRAINED PREDICTION (BANGALORE OUTLOOK)              */}
+      {/* ========================================================================= */}
+      {studioTab === 'forecast7d' && (
+        <Forecast7DayStudio
+          locationForecastData={locationForecastData}
+          selectedDayIdx={selected7dDayIdx}
+          setSelectedDayIdx={setSelected7dDayIdx}
+          scenario={locForecastScenario}
+          setScenario={setLocForecastScenario}
+          locationName={liveParams.location || locationForecastData?.location || 'Bengaluru (Bangalore Urban), Karnataka'}
+        />
+      )}
     </div>
   );
 }

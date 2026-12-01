@@ -9,7 +9,18 @@ export default function SplineAiGuardian({
   location = 'Mira Bhayandar'
 }) {
   const mountRef = useRef(null);
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const interactionRef = useRef({
+    mouseX: 0,
+    mouseY: 0,
+    isDragging: false,
+    lastClientX: 0,
+    lastClientY: 0,
+    orbitYaw: 0,
+    orbitPitch: 0,
+    pulseBoost: 0
+  });
+  const [isHovered, setIsHovered] = useState(false);
+  const [pulseCount, setPulseCount] = useState(0);
 
   // Map risk to primary illumination color
   const getRiskColorHex = (risk, prob) => {
@@ -188,6 +199,25 @@ export default function SplineAiGuardian({
     radarRing.rotation.x = -Math.PI / 2.3;
     holoGroup.add(radarRing);
 
+    // Expanding Sonar Shockwave Ring (triggered on click)
+    const shockwaveMat = new THREE.MeshBasicMaterial({
+      color: currentRiskHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.0
+    });
+    const shockwaveGeo = new THREE.RingGeometry(0.18, 0.24, 36);
+    const shockwaveRing = new THREE.Mesh(shockwaveGeo, shockwaveMat);
+    shockwaveRing.rotation.x = -Math.PI / 2.3;
+    holoGroup.add(shockwaveRing);
+
+    // Base Holographic Platform Ring under Guardian
+    const baseRingGeo = new THREE.RingGeometry(0.55, 0.62, 48);
+    const baseRing = new THREE.Mesh(baseRingGeo, holoWireMat);
+    baseRing.rotation.x = -Math.PI / 2;
+    baseRing.position.set(0, 0.35, 0);
+    guardianGroup.add(baseRing);
+
     // 6. Environmental Particles (Rain & Atmospheric Data Nodes)
     const particleCount = 180;
     const rainGeo = new THREE.BufferGeometry();
@@ -209,15 +239,42 @@ export default function SplineAiGuardian({
     const rainSystem = new THREE.Points(rainGeo, rainMat);
     scene.add(rainSystem);
 
-    // 7. Mouse Interactivity / Parallax Tracking
+    // 7. Real-Time Mouse Parallax, Drag-to-Orbit & Click Sonar Pulse
     const handleMouseMove = (e) => {
       const rect = container.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-      setMousePos({ x, y });
+      const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const y = -(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1);
+      interactionRef.current.mouseX = Math.max(-1.4, Math.min(1.4, x));
+      interactionRef.current.mouseY = Math.max(-1.4, Math.min(1.4, y));
+
+      if (interactionRef.current.isDragging) {
+        const dx = e.clientX - interactionRef.current.lastClientX;
+        const dy = e.clientY - interactionRef.current.lastClientY;
+        interactionRef.current.orbitYaw += dx * 0.012;
+        interactionRef.current.orbitPitch = Math.max(
+          -0.45,
+          Math.min(0.45, interactionRef.current.orbitPitch + dy * 0.008)
+        );
+        interactionRef.current.lastClientX = e.clientX;
+        interactionRef.current.lastClientY = e.clientY;
+      }
+    };
+
+    const handlePointerDown = (e) => {
+      interactionRef.current.isDragging = true;
+      interactionRef.current.lastClientX = e.clientX;
+      interactionRef.current.lastClientY = e.clientY;
+      interactionRef.current.pulseBoost = 1.0;
+      setPulseCount((c) => c + 1);
+    };
+
+    const handlePointerUp = () => {
+      interactionRef.current.isDragging = false;
     };
 
     window.addEventListener('mousemove', handleMouseMove);
+    container.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointerup', handlePointerUp);
 
     // 8. Animation Loop
     let animId;
@@ -226,20 +283,42 @@ export default function SplineAiGuardian({
     const animate = () => {
       animId = requestAnimationFrame(animate);
       const elapsed = (performance.now() - startTime) * 0.001;
+      const state = interactionRef.current;
 
       // Subtle Breathing / Idle Levitation
       guardianGroup.position.y = Math.sin(elapsed * 1.8) * 0.04 - 0.15;
 
-      // Mouse Parallax head tracking
-      headGroup.rotation.y = THREE.MathUtils.lerp(headGroup.rotation.y, mousePos.x * 0.35, 0.05);
-      headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, -mousePos.y * 0.25, 0.05);
-      guardianGroup.rotation.y = THREE.MathUtils.lerp(guardianGroup.rotation.y, mousePos.x * 0.18, 0.04);
+      // Live Mouse Parallax head tracking + Interactive Drag Orbit
+      headGroup.rotation.y = THREE.MathUtils.lerp(headGroup.rotation.y, state.mouseX * 0.48, 0.08);
+      headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, -state.mouseY * 0.32, 0.08);
+      guardianGroup.rotation.y = THREE.MathUtils.lerp(
+        guardianGroup.rotation.y,
+        state.orbitYaw + state.mouseX * 0.25,
+        0.07
+      );
+      guardianGroup.rotation.x = THREE.MathUtils.lerp(
+        guardianGroup.rotation.x,
+        state.orbitPitch - state.mouseY * 0.08,
+        0.07
+      );
 
-      // Rotate Holographic Map & Pulse Core
-      terrainMesh.rotation.z += 0.008;
-      radarRing.rotation.z -= 0.012;
+      // Rotate Holographic Map & Base Platform
+      const spinMult = 1.0 + state.pulseBoost * 3.0;
+      terrainMesh.rotation.z += 0.008 * spinMult;
+      radarRing.rotation.z -= 0.012 * spinMult;
+      baseRing.rotation.z += 0.006 * spinMult;
 
-      const pulseScale = 1 + Math.sin(elapsed * 4.0) * 0.08;
+      // Animate Click Sonar Shockwave
+      if (state.pulseBoost > 0.01) {
+        const sScale = 1.0 + (1.0 - state.pulseBoost) * 3.2;
+        shockwaveRing.scale.set(sScale, sScale, 1);
+        shockwaveMat.opacity = state.pulseBoost * 0.85;
+        state.pulseBoost *= 0.93;
+      } else {
+        shockwaveMat.opacity = 0.0;
+      }
+
+      const pulseScale = 1 + Math.sin(elapsed * 4.0) * 0.08 + state.pulseBoost * 0.25;
       coreMesh.scale.set(pulseScale, pulseScale, pulseScale);
 
       // Rain Particles Flow
@@ -270,6 +349,8 @@ export default function SplineAiGuardian({
 
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
+      container.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(animId);
       if (renderer.domElement && container.contains(renderer.domElement)) {
@@ -280,8 +361,44 @@ export default function SplineAiGuardian({
   }, [currentRiskHex]);
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: '320px' }}>
+    <div
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        minHeight: '320px',
+        cursor: 'grab'
+      }}
+    >
       <div ref={mountRef} style={{ width: '100%', height: '100%', position: 'absolute', top: 0, left: 0 }} />
+
+      {/* Interactive 3D Control Pill */}
+      <div
+        style={{
+          position: 'absolute',
+          top: '10px',
+          right: '12px',
+          background: isHovered ? 'rgba(2, 132, 199, 0.28)' : 'rgba(10, 16, 28, 0.72)',
+          border: `1px solid ${isHovered ? '#38bdf8' : 'rgba(56, 189, 248, 0.3)'}`,
+          borderRadius: '999px',
+          padding: '4px 10px',
+          fontSize: '0.66rem',
+          fontWeight: 700,
+          color: '#38bdf8',
+          backdropFilter: 'blur(8px)',
+          boxShadow: isHovered ? '0 0 14px rgba(56, 189, 248, 0.35)' : 'none',
+          transition: 'all 0.2s ease',
+          pointerEvents: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px'
+        }}
+      >
+        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#38bdf8', boxShadow: '0 0 6px #38bdf8' }} />
+        <span>3D Interactive • Drag to Orbit • Click to Scan {pulseCount > 0 ? `(${pulseCount})` : ''}</span>
+      </div>
 
       {/* Floating Holographic Telemetry HUD over the Guardian */}
       <div

@@ -1233,7 +1233,6 @@ Ask me anything regarding **flood prevention techniques**, perimeter sandbag def
         {[
           { id: 'three_questions', label: '🛡️ 3-Question Emergency Hub (Phase 4)', badge: 'Critical Survival' },
           { id: 'evacuation', label: '🚨 Flood Evacuation SOPs', badge: 'Standard SOP' },
-          { id: 'nlp_rag', label: '🆘 NLP SOS Triage & NDMA SOP RAG', badge: 'Phase 6 AI' },
           { id: 'hydrodynamics', label: '🌊 Flood Water Depth & Survival Matrix', badge: 'Life Safety' },
           { id: 'checklist', label: '🚨 Immediate Action Protocol & Evacuation Guide', badge: 'Critical Steps' }
         ].map(tab => (
@@ -1664,7 +1663,7 @@ Ask me anything regarding **flood prevention techniques**, perimeter sandbag def
               </span>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '20px' }}>
               {activeScenarioData.blueprint && activeScenarioData.blueprint.map((card, idx) => (
                 <div key={idx} style={{
                   background: '#0f172a',

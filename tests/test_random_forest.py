@@ -40,7 +40,7 @@ def test_random_forest_metrics_integrity(models_dir):
 def test_random_forest_inference_execution():
     predictor = NativeRandomForestPredictor()
     assert predictor.n_estimators > 0, "Zero estimators loaded"
-    assert len(predictor.feature_names) == 15, "Feature schema mismatch"
+    assert len(predictor.feature_names) == 25, "Feature schema mismatch"
     
     # Realistic high-risk flood inundation profile (low elevation, high ponding hazard, flat slope)
     high_risk_input = {

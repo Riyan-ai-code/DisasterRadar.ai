@@ -1,20 +1,30 @@
 {
   "features": [
-    "rainfall_24h",
     "rainfall_72h",
-    "elevation",
-    "slope",
-    "twi",
-    "ndwi",
-    "ndvi",
+    "drainage_stress",
+    "precip_ratio",
+    "rainfall_24h",
+    "ponding_hazard",
+    "rainfall_1h",
+    "rainfall_3h",
+    "soil_moisture",
+    "water_level",
     "drainage_capacity",
     "urbanization_index",
     "infrastructure_decay",
     "disaster_unpreparedness",
-    "precip_ratio",
-    "ponding_hazard",
+    "impervious_surface_ratio",
+    "distance_to_drain",
+    "drainage_density",
+    "land_use_land_cover",
+    "slope",
+    "elevation",
+    "twi",
+    "flow_accumulation",
+    "distance_to_river",
+    "ndwi",
     "water_contrast",
-    "drainage_stress"
+    "ndvi"
   ],
-  "count": 15
+  "count": 25
 }

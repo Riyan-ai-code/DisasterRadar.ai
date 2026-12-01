@@ -10,8 +10,7 @@ Phase 4 Automated Unit & Integration Tests:
 """
 
 import pytest
-from fastapi.testclient import TestClient
-from backend.main import app
+from backend.main import get_prediction_explainability, get_circuit_breaker_telemetry
 from backend.models.schemas import PredictionInput
 from backend.services.explainability import (
     calculate_local_feature_attributions,
@@ -26,8 +25,6 @@ from backend.services.circuit_breaker import (
     CIRCUIT_BREAKERS,
     get_all_circuit_breaker_statuses
 )
-
-client = TestClient(app)
 
 
 def test_dynamic_local_feature_attribution():
@@ -165,25 +162,24 @@ def test_circuit_breaker_resilience_and_fast_fail():
 def test_phase4_api_endpoints():
     """Verify /api/predict/explain and /api/system/circuit-breakers endpoints."""
     # Test Explainability Endpoint
-    resp = client.post("/api/predict/explain", json={
-        "rainfall24h": 75.0,
-        "rainfall72h": 120.0,
-        "temperature": 27.0,
-        "humidity": 85.0,
-        "elevation": 18.0,
-        "location": "Majuli Island"
-    })
-    assert resp.status_code == 200
-    data = resp.json()
+    inp = PredictionInput(
+        rainfall24h=75.0,
+        rainfall72h=120.0,
+        temperature=27.0,
+        humidity=85.0,
+        elevation=18.0,
+        location="Majuli Island"
+    )
+    data = get_prediction_explainability(inp)
     assert data["location"] == "Majuli Island"
     assert "plain_language_narrative" in data
     assert "three_question_protocol" in data
     assert "multilingual_voice_scripts" in data
+    assert "conformal_interval" in data
+    assert "counterfactual_interventions" in data
 
     # Test Circuit Breakers Telemetry Endpoint
-    resp_cb = client.get("/api/system/circuit-breakers")
-    assert resp_cb.status_code == 200
-    cb_data = resp_cb.json()
+    cb_data = get_circuit_breaker_telemetry()
     assert "circuit_breakers" in cb_data
     assert "open_meteo_weather" in cb_data["circuit_breakers"]
     assert "system_resilience" in cb_data

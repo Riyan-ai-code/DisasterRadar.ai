@@ -115,40 +115,45 @@ The React Command Operating Center features a **user-resizable (`76px–420px`) 
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                         LIVE SATELLITE, METEOROLOGICAL & CITIZEN DATA                     │
+│                   LIVE SATELLITE, METEOROLOGICAL, CITIZEN & DOCUMENT DATA                 │
 │  • MODIS Terra/Aqua & Copernicus DEM (1,048,575 training records, 15 features)            │
 │  • Open-Meteo Live Weather & Maritime Network  • RainViewer 500m Doppler Weather Radar    │
 │  • GDACS / WMO / IMD RSMC & NOAA IBTrACS Cyclone Bulletins  • OpenStreetMap Nominatim     │
+│  • Multi-Source RAG Ingestion: PDF (flood.pdf, Maritime Cyclone SOP), DOCX, CSV, TXT, Web │
 └─────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                               │
                                               ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                     MULTI-HAZARD ML, DL, CYCLONE, NLP & RAG ENGINES                       │
+│                     MULTI-HAZARD ML, DL, CYCLONE, NLP & 16-MODULE RAG                     │
 │  ┌──────────────────────────────┐  ┌──────────────────────────────┐  ┌──────────────────┐ │
-│  │  HYDROLOGICAL FLOOD MODELS   │  │   CYCLONE & COASTAL MODELS   │  │ NLP, RAG & GENAI │ │
-│  │ • Super-Stack (60% RF+40%XGB)│  │ • IMD 3-Min Wind Scale Engine│  │ • SOS Distress   │ │
-│  │   ROC-AUC: 0.9820 | Acc:93.8%│  │ • XGBoost-SHIPS Rapid        │  │   Classifier+NER │ │
-│  │ • Native XGBoost (349 trees) │  │   Intensification (RI) Model │  │ • Hybrid TF-IDF +│ │
-│  │   ROC-AUC: 0.9676 | Acc:91.5%│  │ • Holland (1980) Vortex Wind │  │   BM25 SOP RAG   │ │
-│  │ • Native JSON Random Forest  │  │   & Rainband Decay Envelope  │  │ • Gemini 1.5     │ │
-│  │ • PyTorch FloodNet Residual  │  │ • Compound Cyclone-to-Flood  │  │   Flash +        │ │
-│  │ • TreeSHAP Attribution Engine│  │   Super-Stack Bridge         │  │   HydroNet 2.0   │ │
-│  └──────────────────────────────┘  └──────────────────────────────┘  └──────────────────┘ │
+│  │  HYDROLOGICAL FLOOD MODELS   │  │   CYCLONE & COASTAL MODELS   │  │ PRODUCTION RAG   │ │
+│  │ • Super-Stack (60% RF+40%XGB)│  │ • IMD 3-Min Wind Scale Engine│  │ • Qdrant Cloud + │ │
+│  │   ROC-AUC: 0.9820 | Acc:93.8%│  │ • XGBoost-SHIPS Rapid        │  │   PostgreSQL 16  │ │
+│  │ • Native XGBoost (349 trees) │  │   Intensification (RI) Model │  │ • FAISS / SQLite │ │
+│  │   ROC-AUC: 0.9676 | Acc:91.5%│  │ • Holland (1980) Vortex Wind │  │   Local Fallback │ │
+│  │ • Native JSON Random Forest  │  │   & Rainband Decay Envelope  │  │ • Hybrid Vector +│ │
+│  │ • PyTorch FloodNet Residual  │  │ • Compound Cyclone-to-Flood  │  │   Okapi BM25+RRF │ │
+│  │ • TreeSHAP Attribution Engine│  │   Super-Stack Bridge         │  │ • CRAG + Reranker│ │
+│  └──────────────────────────────┘  └──────────────────────────────┘  │ • Gemini 3.5     │ │
+│                                                                      │   Flash-Lite +   │ │
+│                                                                      │   PII/Inj. Guard │ │
+│                                                                      └──────────────────┘ │
 └─────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                               │
                                               ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                    FASTAPI ASYNC BACKEND + SQLITE WAL + PHASE 7 MLOPS                     │
+│             FASTAPI ASYNC BACKEND + POSTGRESQL / QDRANT / SQLITE + PHASE 7 MLOPS          │
 │  • /api/predict  • /api/cyclone/*  • /api/nlp/*  • /api/rag/*  • /api/geospatial/*        │
-│  • /api/mlops/drift-check (15-Feature PSI & KS)  • /api/mlops/retrain (Auto-Calibration)  │
-│  • /api/metrics/prometheus (Prometheus 0.0.4 Exporter)  • SQLite Audit & Telemetry Store  │
+│  • /api/rag/ingest/* (Dedup, Versioning, DLQ)  • /api/rag/ask & /stream (CRAG, Sessions)  │
+│  • /api/rag/evaluate (Recall@K, MRR, NDCG)     • /api/rag/metrics (p50/p95, Cache, Cost)  │
+│  • /api/mlops/drift-check (15-Feature PSI & KS)  • /api/metrics/prometheus (OpenMetrics)  │
 └─────────────────────────────────────────────┬─────────────────────────────────────────────┘
                                               │
                                               ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────┐
 │              REACT 18 + VITE FRONTEND COMMAND CENTER & DOCKER / GRAFANA STACK             │
 │  • 10 Interactive Operational Views  • Resizable Sidebar  • Leaflet & 3D Globe GIS        │
-│  • Docker Multi-Stage Container (`Dockerfile`) + Prometheus (`:9090`) + Grafana (`:3000`) │
+│  • Docker Compose: Backend (:8000) + Postgres (:5432) + Qdrant (:6333) + Prom + Grafana   │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 ```
@@ -251,27 +256,20 @@ Every model in **DisasterRadar.ai** is purpose-built for a specific operational 
 
 ---
 
-## 📊 Datasets & Hydrological Feature Schema
+## 📊 Datasets, 25-Feature Hydrological Schema & Unified DataOps Gate
 
-The hydrological models ingest **15 standardized features** combining satellite remote sensing, ground weather telemetry, and civil infrastructure metrics:
+The hydrological models (`models/flood_model.json` and `models/random_forest_model.json`) ingest **25 standardized features** (`FEATURE_25_SCHEMA`) partitioned across four thematic pillars and protected by the **Unified Production DataOps Layer** ([`backend/services/dataops_service.py`](backend/services/dataops_service.py)):
 
-| # | Feature Key | Category | Physical Unit / Scale | Description |
-| :-: | :--- | :--- | :--- | :--- |
-| 1 | `rainfall_24h` | Meteorological | mm | Short-term 24-hour cumulative rainfall |
-| 2 | `rainfall_72h` | Meteorological | mm | Long-term 72-hour antecedent rainfall |
-| 3 | `precip_ratio` | Hydrological | Ratio [0, 1] | Ratio of 24h to 72h precipitation (intensity burst indicator) |
-| 4 | `elevation` | Topographical | meters [0 - 1000] | Digital Elevation Model (DEM) terrain height above mean sea level |
-| 5 | `slope` | Topographical | degrees [0 - 60] | Gradient steepness influencing surface runoff velocity |
-| 6 | `twi` | Topographical | Index [0 - 25] | Topographic Wetness Index ($\ln(a / \tan\beta)$) |
-| 7 | `ndwi` | Remote Sensing | Index [-1.0, 1.0] | Normalized Difference Water Index (detects surface standing water) |
-| 8 | `ndvi` | Remote Sensing | Index [-1.0, 1.0] | Normalized Difference Vegetation Index (soil absorption capacity) |
-| 9 | `ponding_hazard` | Hydrological | Score [0 - 10] | Inundation accumulation potential in natural terrain depressions |
-| 10 | `water_contrast` | Remote Sensing | Score [0 - 10] | Spectral contrast ratio of water surface to surrounding terrain |
-| 11 | `drainage_capacity` | Infrastructure | Index [0 - 100] | Municipal stormwater network throughput capacity |
-| 12 | `drainage_stress` | Infrastructure | Index [0 - 10] | Current surcharge pressure on stormwater outfalls |
-| 13 | `urbanization_index` | Municipal | Index [0 - 10] | Impervious concrete/asphalt surface coverage ratio |
-| 14 | `infrastructure_decay`| Municipal | Index [0 - 10] | Structural deterioration of storm drains and embankments |
-| 15 | `disaster_unpreparedness` | Civil Defense | Index [0 - 10] | Municipal vulnerability & readiness gap index |
+- **Hydrology & Storm (9 features — 55% weight)**: `rainfall_72h`, `drainage_stress`, `precip_ratio`, `rainfall_24h`, `ponding_hazard`, `rainfall_1h`, `rainfall_3h`, `soil_moisture`, `water_level`
+- **Urban Infrastructure (8 features — 20% weight)**: `drainage_capacity`, `urbanization_index`, `infrastructure_decay`, `disaster_unpreparedness`, `impervious_surface_ratio`, `distance_to_drain`, `drainage_density`, `land_use_land_cover`
+- **Topography & Terrain (5 features — 15% weight)**: `slope`, `elevation`, `twi`, `flow_accumulation`, `distance_to_river`
+- **Spectral & Canopy (3 features — 10% weight)**: `ndwi`, `water_contrast`, `ndvi`
+
+### 🛡️ Unified DataOps Capabilities (`backend/services/dataops_service.py`)
+1. **Upstream API Schema, Freshness & Circuit Breaker Gateway**: Validates Open-Meteo, NASA POWER (GPM IMERG), Copernicus/GEE, and GDACS cyclone payloads via `validate_external_api_payload()` and `evaluate_data_freshness()`, wrapped in exponential backoff retries + 5 service circuit breakers (`execute_with_retry_and_breaker`).
+2. **Canonical 25-Feature Validation, Monotonicity & Imputation Gate**: `validate_and_sanitize_25_features()` guarantees 25/25 feature completeness, finite float types, physical bounds (`FEATURE_25_BOUNDS`), and temporal precipitation monotonicity (`rainfall_72h >= rainfall_24h >= rainfall_3h >= rainfall_1h`) before every XGBoost and Random Forest inference.
+3. **SHA-256 Deduplication & Multi-Worker Lease Scheduler**: Deduplicates observations (`check_observation_duplicate` & `ingest_station_telemetry`), runs a lease-locked background scheduler (`DataOpsBackgroundScheduler`), separates unlabelled NWP telemetry from verified ground-truth training labels (`curated_ground_truth_training`), and persists audit lineage in `data_quality_log` and `pipeline_execution_log`.
+4. **DataOps REST Endpoints**: `GET /api/dataops/status`, `POST /api/dataops/validate`, `POST /api/dataops/run-pipeline`, `GET /api/dataops/quality-logs`, `GET /api/dataops/pipeline-runs`, and `GET/POST /api/dataops/curated-ground-truth`.
 
 ---
 
@@ -401,8 +399,13 @@ tests/test_random_forest.py::test_random_forest_inference_execution PASSED      
 | `POST` | `/api/cyclone/compound-flood-risk` | Cyclone (P5) | Validated Cyclone-to-Flood Super-Stack compound risk bridge |
 | `POST` | `/api/nlp/sos-analyze` | NLP (P6) | Classify SOS distress post, extract NER locations/depths/groups, and score urgency (`0–100`) |
 | `GET` | `/api/nlp/sos-feed` | NLP (P6) | Live prioritized SOS / Distress Triage Dispatch Queue (`CRITICAL_P1` first) |
-| `POST` | `/api/rag/sop-query` | GenAI RAG (P6) | Hybrid TF-IDF + BM25 search over official NDMA/IMD/INCOIS/NDRF SOPs + briefing synthesis |
-| `POST` | `/api/assistant/chat` | GenAI Copilot | Conversational FloodRisk Copilot powered by Google Gemini 1.5 Flash + HydroNet 2.0 fallback |
+| `POST` | `/api/rag/sop-query` | GenAI RAG (P6) | Hybrid Qdrant/FAISS + Okapi BM25 + RRF + Reranker search over 547 indexed SOP chunks |
+| `POST` | `/api/rag/ingest/{text,file,url}` | RAG Ingestion | Multi-source ingestion (PDF, DOCX, CSV, TXT, Web) with SHA-256 dedup, versioning & DLQ |
+| `POST` | `/api/rag/ask` & `/ask/stream` | RAG Pipeline | Hardened #4 Query Rewriting → #5 Hybrid RRF → #7 CRAG → #6 Grounded Gemini + SSE streaming |
+| `GET` | `/api/rag/evaluate` | RAG Eval | Automated Golden Dataset evaluation (`Recall@K`, `Precision@K`, `MRR`, `NDCG@K`, `Faithfulness`) |
+| `GET` | `/api/rag/metrics` | RAG Ops | Live `p50`/`p95` retrieval & LLM latency, cache hit rate, token/cost tracking & circuit breakers |
+| `GET` | `/api/rag/storage-status` | RAG Storage | Active PostgreSQL/SQLite metadata backend and Qdrant Cloud/ChromaDB/FAISS vector DB status |
+| `POST` | `/api/assistant/chat` | GenAI Copilot | Conversational FloodGuard AI powered by Google Gemini 3.5 Flash-Lite + Multi-Source RAG |
 | `GET` | `/api/mlops/status` | MLOps (P7) | Active production model registry, ensemble weights, latency quantiles, and drift summary |
 | `POST` | `/api/mlops/drift-check` | MLOps (P7) | Evaluate 15-feature PSI & Kolmogorov-Smirnov covariate drift (supports regime-shift simulation) |
 | `POST` | `/api/mlops/retrain` | MLOps (P7) | Trigger automated continuous learning, ensemble weight calibration, and version promotion |
@@ -434,9 +437,12 @@ DisasterRadar.ai/
 │       ├── ensemble_predictor.py      # Calibrated Super-Stack (60% RF + 40% XGBoost) engine
 │       ├── predictor.py               # Native XGBoost inference & TreeSHAP attribution
 │       ├── cyclone_service.py         # NIO Cyclone tracker, XGB-SHIPS RI, 28-district exposure & bridge
-│       ├── nlp_rag_engine.py          # NLP SOS classifier, Gazetteer NER & Hybrid TF-IDF/BM25 SOP RAG
+│       ├── nlp_rag_engine.py          # NLP SOS classifier, Gazetteer NER & Hybrid Qdrant/FAISS + BM25 + RRF RAG
+│       ├── rag_ingestion.py           # Multi-source connectors (PDF/DOCX/CSV/Web), chunking, versioning, DLQ & sessions
+│       ├── rag_pipeline.py            # Query rewriting, CRAG, Grounded Gemini 3.5 Flash-Lite generation & Evaluation
+│       ├── rag_guard.py               # Prompt-injection guard, PII redaction, TTL cache, rate limiter & p50/p95 metrics
 │       ├── mlops_engine.py            # 15-feature PSI/KS drift detector, continuous retraining & Prometheus
-│       ├── gemini_assistant.py        # Google Gemini 1.5 Flash + HydroNet 2.0 Copilot engine
+│       ├── gemini_assistant.py        # Google Gemini 3.5 Flash-Lite + Multi-Source RAG Copilot engine
 │       ├── geospatial.py              # Live Open-Meteo, Nominatim OSM shelters, Doppler radar & CAP 1.2
 │       ├── database.py                # SQLite WAL persistence (predictions, cyclone archive, citizen reports)
 │       ├── stations.py                # Real-time hydrological & weather station telemetry

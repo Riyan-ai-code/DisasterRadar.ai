@@ -11,7 +11,11 @@ import json
 import numpy as np
 from models.schemas import PredictionInput
 from config import settings
-from services.feature_engineering import build_feature_row, classify_risk
+from services.feature_engineering import (
+    build_feature_row,
+    classify_risk,
+    FEATURE_25_SCHEMA
+)
 
 _rf_model = None
 
@@ -49,16 +53,34 @@ def _predict_tree(tree: dict, sample_vec: np.ndarray) -> np.ndarray:
 def predict_flood_risk_rf(params: PredictionInput):
     """Returns (probability_percent, risk_level, risk_class, recommendation)."""
     model = get_rf_model()
-    features = build_feature_row(params)
+    if model is None or not model["trees"]:
+        raise RuntimeError("Random Forest flood model is unavailable")
 
-    if model is not None and model["trees"]:
-        sample = np.array([features[name] for name in model["feature_names"]])
-        tree_probs = [_predict_tree(tree, sample) for tree in model["trees"]]
-        prob_raw = float(np.mean(tree_probs, axis=0)[1])
-        prob_percent = round(min(100.0, max(0.0, prob_raw * 100.0)), 1)
-    else:
-        # Neutral fallback if the model file is not present
-        prob_percent = 50.0
+    try:
+        try:
+            from services.dataops_service import validate_and_sanitize_25_features
+        except ModuleNotFoundError:
+            from backend.services.dataops_service import validate_and_sanitize_25_features
+        features, _ = validate_and_sanitize_25_features(
+            params,
+            strict_mode=True,
+            persist_audit=False,
+            stage="RF_INFERENCE",
+        )
+    except Exception:
+        raise
+
+    if model["feature_names"] != FEATURE_25_SCHEMA:
+        raise ValueError("Random Forest model feature names/order do not match FEATURE_25_SCHEMA")
+    sample = np.asarray([features[name] for name in FEATURE_25_SCHEMA], dtype=float)
+    if sample.shape != (len(FEATURE_25_SCHEMA),) or not np.isfinite(sample).all():
+        raise ValueError(f"Invalid Random Forest input vector shape or values: {sample.shape}")
+
+    tree_probs = [_predict_tree(tree, sample) for tree in model["trees"]]
+    prob_raw = float(np.mean(tree_probs, axis=0)[1])
+    if not np.isfinite(prob_raw) or not 0.0 <= prob_raw <= 1.0:
+        raise ValueError(f"Invalid Random Forest probability: {prob_raw}")
+    prob_percent = round(prob_raw * 100.0, 1)
 
     risk_level, risk_class, recommendation = classify_risk(prob_percent)
     return prob_percent, risk_level, risk_class, recommendation
