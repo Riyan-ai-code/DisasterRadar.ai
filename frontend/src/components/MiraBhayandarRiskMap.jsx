@@ -177,9 +177,10 @@ export default function MiraBhayandarRiskMap({ onSelectLocationForPredict, onBac
       attributionControl: false
     });
 
-    // Custom Topo / Relief Tiles matching the hill relief aesthetic in the screenshot
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
-      maxZoom: 18
+    // Real Google Maps Terrain + Road Relief Tiles
+    L.tileLayer('https://{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}', {
+      maxZoom: 20,
+      subdomains: ['mt0', 'mt1', 'mt2', 'mt3']
     }).addTo(map);
 
     mapInstanceRef.current = map;

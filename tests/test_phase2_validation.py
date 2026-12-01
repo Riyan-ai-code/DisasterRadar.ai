@@ -11,6 +11,7 @@ Validates:
 import os
 import json
 import pytest
+from datetime import datetime, timezone
 from backend.main import get_spatial_validation_benchmark, predict_timeline
 from backend.models.schemas import PredictionInput, TimelineForecastRequest
 from backend.services.hydrology import calculate_catchment_lag, forecast_multi_horizon_timeline
@@ -108,7 +109,11 @@ def test_timeline_prediction_api_endpoint():
             rainfall24h=65.0,
             rainfall72h=110.0,
             elevation=9.5,
-            drainageCapacity=4.5
+            drainageCapacity=4.5,
+            dataSource="Unit fixture: controlled API payload",
+            retrievedAtUtc=datetime.now(timezone.utc).isoformat(),
+            observationTimestamp=datetime.now(timezone.utc).isoformat(),
+            dataQualityStatus="VALIDATED",
         ),
         upstreamAreaKm2=18.0,
         rainfallTrend="DECAYING"

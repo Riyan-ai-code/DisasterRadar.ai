@@ -1,12 +1,12 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { DrawerContentComponentProps } from '@react-navigation/drawer';
-import { Home, ZoomIn, Map, ShieldCheck, Calendar, BarChart3, Bell, Brain, Info, CloudRain, Download, Server } from 'lucide-react-native';
+import { Home, ZoomIn, Wind, Map, ShieldCheck, Calendar, BarChart3, Bell, Brain, Info, CloudRain, Download, Server } from 'lucide-react-native';
 import { colors } from '../../constants/colors';
 import { NAV_ITEMS } from '../../navigation/types';
 
 const ICONS: Record<string, React.ComponentType<any>> = {
-  Home, ZoomIn, Map, ShieldCheck, Calendar, BarChart3, Bell, Brain, Info
+  Home, ZoomIn, Wind, Map, ShieldCheck, Calendar, BarChart3, Bell, Brain, Info
 };
 
 export default function DrawerContent(props: DrawerContentComponentProps) {
@@ -54,7 +54,7 @@ export default function DrawerContent(props: DrawerContentComponentProps) {
         <View style={styles.missionBox}>
           <Text style={styles.missionTitle}>MISSION PROTOCOL</Text>
           <Text style={styles.missionText}>
-            Ingesting real-time Open-Meteo & Copernicus telemetry with calibrated XGBoost (T*=0.55).
+            Ingesting live Open-Meteo, GloFAS River Discharge & Copernicus DEM with 25-Feature RF + XGBoost Ensemble.
           </Text>
         </View>
 

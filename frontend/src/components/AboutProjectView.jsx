@@ -577,6 +577,20 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
               </ul>
             </div>
 
+            {/* TIER 6: UNIFIED PRODUCTION DATAOPS & 25-FEATURE QUALITY GATE */}
+            <div style={{ background: '#0b1120', border: '1px solid rgba(56, 189, 248, 0.35)', borderRadius: '12px', padding: '20px', borderLeft: '4px solid #38bdf8', gridColumn: '1 / -1' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <span style={{ fontSize: '1.2rem' }}>🛡️</span>
+                <strong style={{ color: '#38bdf8', fontSize: '1rem' }}>Tier 6: Unified Production DataOps, 25-Feature Quality Gate & Continuous Drift Observability</strong>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.83rem', color: '#cbd5e1', lineHeight: 1.6 }}>
+                <li><strong style={{ color: '#f8fafc' }}>Upstream API Schema, Freshness & Circuit Breaker Gateway:</strong> Validates raw payloads from Open-Meteo, NASA POWER (GPM IMERG), Copernicus/GEE, and GDACS before feature synthesis, wrapped with exponential backoff retries and 5 service circuit breakers (<code style={{ color: '#38bdf8' }}>open_meteo_weather</code>, <code style={{ color: '#38bdf8' }}>nasa_power_satellite</code>, <code style={{ color: '#38bdf8' }}>gdacs_cyclone_feed</code>, <code style={{ color: '#38bdf8' }}>copernicus_dem_elevation</code>, <code style={{ color: '#38bdf8' }}>gis_routing_engine</code>).</li>
+                <li><strong style={{ color: '#f8fafc' }}>Canonical 25-Feature Validation, Monotonicity & Sanitization Gate:</strong> Enforces 100% completeness across all 25 ML features (<code style={{ color: '#38bdf8' }}>FEATURE_25_SCHEMA</code>), physical domain bounds (<code style={{ color: '#38bdf8' }}>FEATURE_25_BOUNDS</code>), temporal precipitation monotonicity (<code style={{ color: '#38bdf8' }}>rainfall_72h &gt;= rainfall_24h &gt;= rainfall_3h &gt;= rainfall_1h</code>), and automatic <code style={{ color: '#38bdf8' }}>NaN/Inf/NULL</code> physical imputation before XGBoost and Random Forest inference.</li>
+                <li><strong style={{ color: '#f8fafc' }}>SHA-256 Deduplication, Multi-Worker Lease Scheduler & Fail-Open Ledgers:</strong> Deduplicates observations via SHA-256 fingerprinting and SQLite WAL time-window checks, runs an atomic lease-locked background scheduler (<code style={{ color: '#38bdf8' }}>DataOpsBackgroundScheduler</code>), and persists quality & execution lineage in <code style={{ color: '#38bdf8' }}>data_quality_log</code>, <code style={{ color: '#38bdf8' }}>pipeline_execution_log</code>, and <code style={{ color: '#38bdf8' }}>curated_ground_truth_training</code>.</li>
+                <li><strong style={{ color: '#f8fafc' }}>25-Feature PSI/KS Drift & Prometheus Telemetry:</strong> Monitors covariate shift across all 25 features (<code style={{ color: '#38bdf8' }}>/api/mlops/drift-check</code>) and exports live DataOps quality scores, validation counts, and per-feature PSI gauges to Prometheus (<code style={{ color: '#38bdf8' }}>/api/metrics/prometheus</code>).</li>
+              </ul>
+            </div>
+
           </div>
 
 
@@ -637,6 +651,14 @@ export default function AboutProjectView({ onBackToDashboard, isEmbeddedInModal 
                   <span style={{ color: '#f8fafc', fontWeight: 700 }}>/api/rag/ask & /api/rag/ingest/*</span>
                 </div>
                 <span style={{ color: '#94a3b8' }}>16-Module Production RAG: Qdrant Cloud + Okapi BM25 + RRF + CRAG + Gemini 3.5 Flash-Lite</span>
+              </div>
+
+              <div style={{ background: '#0b1120', padding: '10px 14px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <span style={{ background: '#0284c7', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontWeight: 800, marginRight: '10px', fontSize: '0.72rem' }}>GET/POST</span>
+                  <span style={{ color: '#f8fafc', fontWeight: 700 }}>/api/dataops/status, /validate & /run-pipeline</span>
+                </div>
+                <span style={{ color: '#94a3b8' }}>DataOps 25-Feature Quality Gate, Schema/Freshness Validation, Deduplication & Pipeline Ledger</span>
               </div>
 
               <div style={{ background: '#0b1120', padding: '10px 14px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>

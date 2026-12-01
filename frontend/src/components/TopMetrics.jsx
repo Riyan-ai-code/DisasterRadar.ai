@@ -73,7 +73,7 @@ export default function TopMetrics({
             border: `1px solid ${isSimulated ? 'rgba(245, 158, 11, 0.35)' : 'rgba(16, 185, 129, 0.35)'}`,
             fontWeight: 800
           }}>
-            {isSimulated ? 'SIMULATED BASELINE' : 'LIVE MODEL (92.3%)'}
+            {isSimulated ? 'SIMULATED BASELINE' : 'LIVE 25-FEATURE ENSEMBLE'}
           </span>
         </div>
         <div className="metric-body" style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px' }}>

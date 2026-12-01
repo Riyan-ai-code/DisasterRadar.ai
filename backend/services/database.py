@@ -237,6 +237,74 @@ def init_database():
     );
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_geospatial_coords ON geospatial_cache (latitude, longitude);")
+
+    # 12. DataOps Data Quality Audit Ledger
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS data_quality_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp_utc TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        location TEXT,
+        quality_status TEXT NOT NULL,
+        quality_score REAL NOT NULL,
+        completeness_ratio REAL NOT NULL,
+        features_checked INTEGER NOT NULL,
+        missing_count INTEGER NOT NULL,
+        imputed_count INTEGER NOT NULL,
+        issues_json TEXT NOT NULL,
+        warnings_json TEXT NOT NULL,
+        imputations_json TEXT NOT NULL,
+        observation_hash TEXT
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dq_timestamp ON data_quality_log (timestamp_utc);")
+
+    # 13. DataOps Pipeline Execution & Observability Ledger
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS pipeline_execution_log (
+        run_id TEXT PRIMARY KEY,
+        pipeline_name TEXT NOT NULL,
+        trigger_source TEXT NOT NULL,
+        started_at_utc TEXT NOT NULL,
+        completed_at_utc TEXT NOT NULL,
+        duration_ms REAL NOT NULL,
+        status TEXT NOT NULL,
+        records_ingested INTEGER NOT NULL DEFAULT 0,
+        records_validated INTEGER NOT NULL DEFAULT 0,
+        duplicates_skipped INTEGER NOT NULL DEFAULT 0,
+        quality_failures INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        metadata_json TEXT
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_pipeline_started ON pipeline_execution_log (started_at_utc);")
+
+    # 14. DataOps Curated 25-Feature Ground-Truth Training Store (Strictly Verified Outcomes Only)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS curated_ground_truth_training (
+        sample_id TEXT PRIMARY KEY,
+        created_at_utc TEXT NOT NULL,
+        location TEXT NOT NULL,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        flood_target INTEGER NOT NULL,
+        verified_water_depth_cm REAL NOT NULL,
+        verification_source TEXT NOT NULL,
+        features_25_json TEXT NOT NULL,
+        quality_score REAL NOT NULL
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_curated_gt_created ON curated_ground_truth_training (created_at_utc);")
+
+    # 15. DataOps Distributed Scheduler Lease Lock (Multi-Worker Deduplication)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS dataops_scheduler_locks (
+        lock_name TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        acquired_at_epoch REAL NOT NULL,
+        expires_at_epoch REAL NOT NULL
+    );
+    """)
     
     conn.commit()
     
@@ -870,22 +938,49 @@ def ingest_station_telemetry(
     rainfall_72h: float,
     elevation: float,
     water_level: float,
-    status: str = "ONLINE"
+    status: str = "ONLINE",
+    deduplicate_window_seconds: int = 300
 ) -> Dict[str, Any]:
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
-    cursor.execute("""
-    INSERT INTO historical_telemetry (
-        station_id, station_name, timestamp, rainfall_24h,
-        rainfall_72h, elevation, water_level, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (station_id, station_name, now_str, rainfall_24h, rainfall_72h, elevation, water_level, status))
-    
-    conn.commit()
-    conn.close()
-    return {"status": "success", "recorded_at": now_str, "station_id": station_id}
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        now_dt = datetime.now()
+        now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        if deduplicate_window_seconds > 0:
+            cutoff_str = (now_dt - timedelta(seconds=deduplicate_window_seconds)).strftime("%Y-%m-%d %H:%M:%S")
+            cursor.execute("""
+            SELECT id, timestamp FROM historical_telemetry
+            WHERE station_id = ?
+              AND timestamp >= ?
+              AND ABS(rainfall_24h - ?) < 0.001
+              AND ABS(rainfall_72h - ?) < 0.001
+              AND ABS(water_level - ?) < 0.001
+            ORDER BY id DESC LIMIT 1
+            """, (station_id, cutoff_str, float(rainfall_24h), float(rainfall_72h), float(water_level)))
+            dup = cursor.fetchone()
+            if dup:
+                conn.close()
+                return {
+                    "status": "duplicate_skipped",
+                    "duplicate": True,
+                    "existing_id": dup["id"],
+                    "recorded_at": dup["timestamp"],
+                    "station_id": station_id
+                }
+
+        cursor.execute("""
+        INSERT INTO historical_telemetry (
+            station_id, station_name, timestamp, rainfall_24h,
+            rainfall_72h, elevation, water_level, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (station_id, station_name, now_str, rainfall_24h, rainfall_72h, elevation, water_level, status))
+
+        conn.commit()
+        conn.close()
+        return {"status": "success", "duplicate": False, "recorded_at": now_str, "station_id": station_id}
+    except Exception as e:
+        return {"status": "db_degraded", "duplicate": False, "error": str(e), "recorded_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "station_id": station_id}
 
 
 
@@ -972,10 +1067,13 @@ def seed_cyclone_archive_data(conn: sqlite3.Connection):
 
 
 def get_stored_cyclone_events(status_filter: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Fetches stored cyclone events from SQLite, seeding archive if empty."""
+    """Fetches stored cyclone events from SQLite, syncing with historical_nio_cyclones.json."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM cyclone_events")
+    cursor.execute("DELETE FROM cyclone_track_points WHERE cyclone_id = 'nio-2026-arnab'")
+    cursor.execute("DELETE FROM cyclone_events WHERE id = 'nio-2026-arnab'")
+    conn.commit()
+    cursor.execute("SELECT COUNT(*) FROM cyclone_events WHERE id = 'nio-2024-fengal'")
     if cursor.fetchone()[0] == 0:
         seed_cyclone_archive_data(conn)
 
@@ -1370,5 +1468,379 @@ def get_geospatial_cache(cache_key: str) -> Optional[Dict[str, Any]]:
     except Exception as e:
         print(f"Error reading geospatial cache: {e}")
         return None
+
+
+def record_data_quality_log(
+    stage: str,
+    location: str,
+    quality_status: str,
+    quality_score: float,
+    completeness_ratio: float,
+    features_checked: int,
+    missing_count: int,
+    imputed_count: int,
+    issues: List[str],
+    warnings: List[str],
+    imputations: List[Dict[str, Any]],
+    observation_hash: Optional[str] = None,
+) -> bool:
+    """Persists a DataOps quality & validation evaluation event into SQLite (fail-open on DB errors)."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS data_quality_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp_utc TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            location TEXT,
+            quality_status TEXT NOT NULL,
+            quality_score REAL NOT NULL,
+            completeness_ratio REAL NOT NULL,
+            features_checked INTEGER NOT NULL,
+            missing_count INTEGER NOT NULL,
+            imputed_count INTEGER NOT NULL,
+            issues_json TEXT NOT NULL,
+            warnings_json TEXT NOT NULL,
+            imputations_json TEXT NOT NULL,
+            observation_hash TEXT
+        );
+        """)
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cursor.execute("""
+        INSERT INTO data_quality_log (
+            timestamp_utc, stage, location, quality_status, quality_score,
+            completeness_ratio, features_checked, missing_count, imputed_count,
+            issues_json, warnings_json, imputations_json, observation_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            now_str,
+            stage,
+            location or "Unknown",
+            quality_status,
+            round(float(quality_score), 3),
+            round(float(completeness_ratio), 3),
+            int(features_checked),
+            int(missing_count),
+            int(imputed_count),
+            json.dumps(issues or []),
+            json.dumps(warnings or []),
+            json.dumps(imputations or []),
+            observation_hash
+        ))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"DataOps data_quality_log write notice: {e}")
+        return False
+
+
+def get_data_quality_logs(limit: int = 50) -> List[Dict[str, Any]]:
+    """Retrieves recent DataOps data quality evaluation records."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS data_quality_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp_utc TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            location TEXT,
+            quality_status TEXT NOT NULL,
+            quality_score REAL NOT NULL,
+            completeness_ratio REAL NOT NULL,
+            features_checked INTEGER NOT NULL,
+            missing_count INTEGER NOT NULL,
+            imputed_count INTEGER NOT NULL,
+            issues_json TEXT NOT NULL,
+            warnings_json TEXT NOT NULL,
+            imputations_json TEXT NOT NULL,
+            observation_hash TEXT
+        );
+        """)
+        cursor.execute("SELECT * FROM data_quality_log ORDER BY id DESC LIMIT ?", (limit,))
+        rows = cursor.fetchall()
+        conn.close()
+        return [
+            {
+                "id": r["id"],
+                "timestamp_utc": r["timestamp_utc"],
+                "stage": r["stage"],
+                "location": r["location"],
+                "quality_status": r["quality_status"],
+                "quality_score": r["quality_score"],
+                "completeness_ratio": r["completeness_ratio"],
+                "features_checked": r["features_checked"],
+                "missing_count": r["missing_count"],
+                "imputed_count": r["imputed_count"],
+                "issues": json.loads(r["issues_json"] or "[]"),
+                "warnings": json.loads(r["warnings_json"] or "[]"),
+                "imputations": json.loads(r["imputations_json"] or "[]"),
+                "observation_hash": r["observation_hash"],
+            }
+            for r in rows
+        ]
+    except Exception as e:
+        print(f"Error reading data_quality_log: {e}")
+        return []
+
+
+def record_pipeline_execution_log(
+    run_id: str,
+    pipeline_name: str,
+    trigger_source: str,
+    started_at_utc: str,
+    completed_at_utc: str,
+    duration_ms: float,
+    status: str,
+    records_ingested: int = 0,
+    records_validated: int = 0,
+    duplicates_skipped: int = 0,
+    quality_failures: int = 0,
+    error_message: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Persists a DataOps pipeline execution run into SQLite (fail-open on DB errors)."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pipeline_execution_log (
+            run_id TEXT PRIMARY KEY,
+            pipeline_name TEXT NOT NULL,
+            trigger_source TEXT NOT NULL,
+            started_at_utc TEXT NOT NULL,
+            completed_at_utc TEXT NOT NULL,
+            duration_ms REAL NOT NULL,
+            status TEXT NOT NULL,
+            records_ingested INTEGER NOT NULL DEFAULT 0,
+            records_validated INTEGER NOT NULL DEFAULT 0,
+            duplicates_skipped INTEGER NOT NULL DEFAULT 0,
+            quality_failures INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT,
+            metadata_json TEXT
+        );
+        """)
+        cursor.execute("""
+        INSERT OR REPLACE INTO pipeline_execution_log (
+            run_id, pipeline_name, trigger_source, started_at_utc, completed_at_utc,
+            duration_ms, status, records_ingested, records_validated,
+            duplicates_skipped, quality_failures, error_message, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            run_id,
+            pipeline_name,
+            trigger_source,
+            started_at_utc,
+            completed_at_utc,
+            round(float(duration_ms), 2),
+            status,
+            int(records_ingested),
+            int(records_validated),
+            int(duplicates_skipped),
+            int(quality_failures),
+            error_message,
+            json.dumps(metadata or {}),
+        ))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"DataOps pipeline_execution_log write notice: {e}")
+        return False
+
+
+def get_pipeline_execution_logs(limit: int = 50) -> List[Dict[str, Any]]:
+    """Retrieves recent DataOps pipeline execution logs."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pipeline_execution_log (
+            run_id TEXT PRIMARY KEY,
+            pipeline_name TEXT NOT NULL,
+            trigger_source TEXT NOT NULL,
+            started_at_utc TEXT NOT NULL,
+            completed_at_utc TEXT NOT NULL,
+            duration_ms REAL NOT NULL,
+            status TEXT NOT NULL,
+            records_ingested INTEGER NOT NULL DEFAULT 0,
+            records_validated INTEGER NOT NULL DEFAULT 0,
+            duplicates_skipped INTEGER NOT NULL DEFAULT 0,
+            quality_failures INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT,
+            metadata_json TEXT
+        );
+        """)
+        cursor.execute("SELECT * FROM pipeline_execution_log ORDER BY started_at_utc DESC LIMIT ?", (limit,))
+        rows = cursor.fetchall()
+        conn.close()
+        return [
+            {
+                "run_id": r["run_id"],
+                "pipeline_name": r["pipeline_name"],
+                "trigger_source": r["trigger_source"],
+                "started_at_utc": r["started_at_utc"],
+                "completed_at_utc": r["completed_at_utc"],
+                "duration_ms": r["duration_ms"],
+                "status": r["status"],
+                "records_ingested": r["records_ingested"],
+                "records_validated": r["records_validated"],
+                "duplicates_skipped": r["duplicates_skipped"],
+                "quality_failures": r["quality_failures"],
+                "error_message": r["error_message"],
+                "metadata": json.loads(r["metadata_json"] or "{}"),
+            }
+            for r in rows
+        ]
+    except Exception as e:
+        print(f"Error reading pipeline_execution_log: {e}")
+        return []
+
+
+def acquire_dataops_scheduler_lock(
+    lock_name: str,
+    owner_id: str,
+    lease_seconds: float = 240.0,
+) -> bool:
+    """
+    Atomic SQLite/DB lease lock ensuring that in multi-worker Uvicorn/Gunicorn deployments,
+    only one worker executes a scheduled DataOps cycle per lease window.
+    """
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dataops_scheduler_locks (
+            lock_name TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            acquired_at_epoch REAL NOT NULL,
+            expires_at_epoch REAL NOT NULL
+        );
+        """)
+        now = time.time()
+        cursor.execute(
+            "SELECT owner_id, expires_at_epoch FROM dataops_scheduler_locks WHERE lock_name = ?",
+            (lock_name,),
+        )
+        row = cursor.fetchone()
+        if row and float(row["expires_at_epoch"]) > now and row["owner_id"] != owner_id:
+            conn.close()
+            return False
+
+        cursor.execute("""
+        INSERT OR REPLACE INTO dataops_scheduler_locks (
+            lock_name, owner_id, acquired_at_epoch, expires_at_epoch
+        ) VALUES (?, ?, ?, ?)
+        """, (lock_name, owner_id, now, now + float(lease_seconds)))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception:
+        return True
+
+
+def record_curated_ground_truth_sample(
+    sample_id: str,
+    location: str,
+    latitude: float,
+    longitude: float,
+    flood_target: int,
+    verified_water_depth_cm: float,
+    verification_source: str,
+    features_25: Dict[str, float],
+    quality_score: float,
+) -> bool:
+    """
+    Stores a strictly verified ground-truth labelled 25-feature sample for supervised retraining.
+    """
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS curated_ground_truth_training (
+            sample_id TEXT PRIMARY KEY,
+            created_at_utc TEXT NOT NULL,
+            location TEXT NOT NULL,
+            latitude REAL NOT NULL,
+            longitude REAL NOT NULL,
+            flood_target INTEGER NOT NULL,
+            verified_water_depth_cm REAL NOT NULL,
+            verification_source TEXT NOT NULL,
+            features_25_json TEXT NOT NULL,
+            quality_score REAL NOT NULL
+        );
+        """)
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cursor.execute("""
+        INSERT OR REPLACE INTO curated_ground_truth_training (
+            sample_id, created_at_utc, location, latitude, longitude,
+            flood_target, verified_water_depth_cm, verification_source,
+            features_25_json, quality_score
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            sample_id,
+            now_iso,
+            location,
+            float(latitude),
+            float(longitude),
+            1 if int(flood_target) >= 1 else 0,
+            float(verified_water_depth_cm),
+            verification_source,
+            json.dumps(features_25),
+            round(float(quality_score), 2),
+        ))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"DataOps curated_ground_truth_training write notice: {e}")
+        return False
+
+
+def get_curated_ground_truth_samples(limit: int = 100) -> List[Dict[str, Any]]:
+    """Retrieves verified ground-truth labelled 25-feature training samples."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS curated_ground_truth_training (
+            sample_id TEXT PRIMARY KEY,
+            created_at_utc TEXT NOT NULL,
+            location TEXT NOT NULL,
+            latitude REAL NOT NULL,
+            longitude REAL NOT NULL,
+            flood_target INTEGER NOT NULL,
+            verified_water_depth_cm REAL NOT NULL,
+            verification_source TEXT NOT NULL,
+            features_25_json TEXT NOT NULL,
+            quality_score REAL NOT NULL
+        );
+        """)
+        cursor.execute(
+            "SELECT * FROM curated_ground_truth_training ORDER BY created_at_utc DESC LIMIT ?",
+            (limit,),
+        )
+        rows = cursor.fetchall()
+        conn.close()
+        return [
+            {
+                "sample_id": r["sample_id"],
+                "created_at_utc": r["created_at_utc"],
+                "location": r["location"],
+                "latitude": r["latitude"],
+                "longitude": r["longitude"],
+                "flood_target": r["flood_target"],
+                "verified_water_depth_cm": r["verified_water_depth_cm"],
+                "verification_source": r["verification_source"],
+                "features_25": json.loads(r["features_25_json"] or "{}"),
+                "quality_score": r["quality_score"],
+            }
+            for r in rows
+        ]
+    except Exception as e:
+        print(f"Error reading curated_ground_truth_training: {e}")
+        return []
 
 

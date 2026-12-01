@@ -130,3 +130,51 @@ export async function fetchWeeklyReports(
   });
   return data;
 }
+
+export async function fetchActualHighShelters(lat: number, lng: number, location = '') {
+  const { data } = await apiClient.get('/geospatial/shelters', {
+    params: { latitude: lat, longitude: lng, location },
+    timeout: 12000
+  });
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchNearestAuthorities(lat: number, lng: number, location = '') {
+  const { data } = await apiClient.get('/geospatial/authorities', {
+    params: { latitude: lat, longitude: lng, location },
+    timeout: 30000
+  });
+  return Array.isArray(data) ? data : [];
+}
+
+export async function transmitAuthorityAlert(payload: Record<string, any>) {
+  const { data } = await apiClient.post('/geospatial/alert-authority', payload);
+  return data;
+}
+
+export async function fetchActiveCyclones(refresh = false) {
+  const { data } = await apiClient.get('/cyclone/active', { params: { refresh } });
+  return data;
+}
+
+export async function fetchHistoricalCyclones() {
+  const { data } = await apiClient.get('/cyclone/historical');
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchCycloneCoastalExposure(cycloneId: string) {
+  const { data } = await apiClient.get(`/cyclone/${encodeURIComponent(cycloneId)}/coastal-exposure`);
+  return data;
+}
+
+export async function evaluateCompoundCycloneFloodRisk(payload: Record<string, any>) {
+  const { data } = await apiClient.post('/cyclone/compound-flood-risk', payload);
+  return data;
+}
+
+export async function fetch7DayForecast(lat: number, lng: number, location = '') {
+  const { data } = await apiClient.get('/forecast/7day', {
+    params: { latitude: lat, longitude: lng, location }
+  });
+  return data;
+}

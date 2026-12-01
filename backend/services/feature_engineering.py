@@ -10,7 +10,7 @@ Includes data quality validation, missing-data strategy, and calibrated 4-tier r
 """
 
 import math
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
 try:
     from models.schemas import PredictionInput, RiskFactor
 except ModuleNotFoundError:
@@ -168,18 +168,34 @@ def build_feature_row(params: PredictionInput) -> dict:
     else:
         distance_to_river = round(max(30.0, min(4000.0, elev * 40.0 + slope * 25.0)), 1)
 
-    # 3. Urban Infrastructure
+    # 3. Urban Infrastructure (automatically normalize 1-100% UI slider scale into 1-10 model scale if > 10)
     drain_cap_param = getattr(params, 'drainageCapacity', None) or getattr(params, 'drainage_capacity', None)
-    drainage_capacity = round(float(drain_cap_param), 1) if drain_cap_param is not None else 4.5
+    if drain_cap_param is not None:
+        dc_val = float(drain_cap_param)
+        drainage_capacity = round(max(1.0, min(10.0, dc_val / 10.0 if dc_val > 10.0 else dc_val)), 1)
+    else:
+        drainage_capacity = 4.5
 
     urban_param = getattr(params, 'urbanizationIndex', None) or getattr(params, 'urbanization_index', None)
-    urbanization_index = round(float(urban_param), 1) if urban_param is not None else 7.0
+    if urban_param is not None:
+        ui_val = float(urban_param)
+        urbanization_index = round(max(1.0, min(10.0, ui_val / 10.0 if ui_val > 10.0 else ui_val)), 1)
+    else:
+        urbanization_index = 7.0
 
     decay_param = getattr(params, 'infrastructureDecay', None) or getattr(params, 'infrastructure_decay', None)
-    infrastructure_decay = round(float(decay_param), 1) if decay_param is not None else 5.5
+    if decay_param is not None:
+        id_val = float(decay_param)
+        infrastructure_decay = round(max(1.0, min(10.0, id_val / 10.0 if id_val > 10.0 else id_val)), 1)
+    else:
+        infrastructure_decay = 5.5
 
     unprep_param = getattr(params, 'disasterUnpreparedness', None) or getattr(params, 'disaster_unpreparedness', None)
-    disaster_unpreparedness = round(float(unprep_param), 1) if unprep_param is not None else 5.5
+    if unprep_param is not None:
+        du_val = float(unprep_param)
+        disaster_unpreparedness = round(max(1.0, min(10.0, du_val / 10.0 if du_val > 10.0 else du_val)), 1)
+    else:
+        disaster_unpreparedness = 5.5
 
     # Impervious surface ratio (0.0 - 1.0)
     imp_param = getattr(params, 'imperviousSurfaceRatio', None) or getattr(params, 'impervious_surface_ratio', None)
@@ -237,26 +253,43 @@ def build_feature_row(params: PredictionInput) -> dict:
     else:
         water_level = round(max(0.2, min(8.5, 0.80 + (r72 / 200.0) * 1.6 + (r24 / 100.0) * 1.1 - (elev / 1200.0))), 2)
 
-    # 5. Composite Physics Engineering Metrics
-    # Drainage Stress: Estimated runoff demand divided by effective drainage throughput
-    estimated_runoff_demand = r24 * (impervious_surface_ratio * 0.75 + (urbanization_index / 10.0) * 0.25)
-    effective_drainage = max(1.0, drainage_capacity * 10.0 * (1.0 - (infrastructure_decay / 25.0)))
-    drainage_stress = round(float(estimated_runoff_demand / effective_drainage), 3)
-
-    # Ponding Hazard: Scaled by precipitation, terrain depression, flow accumulation, and distance to drain
-    # Without active precipitation or antecedent saturation, dry terrain has 0 active ponding hazard
-    total_rain_drive = (r24 * 1.5 + r72 * 0.4)
-    if total_rain_drive <= 0.0:
-        rain_weight = 0.0
-    elif total_rain_drive < 5.0:
-        rain_weight = (total_rain_drive / 25.0) * 0.35
+    # 5. Composite Physics Engineering Metrics (honor explicit 25-parameter overrides when supplied)
+    ds_param = getattr(params, 'drainageStress', None) or getattr(params, 'drainage_stress', None)
+    if ds_param is not None:
+        drainage_stress = round(max(0.0, float(ds_param)), 3)
     else:
-        rain_weight = min(1.0, total_rain_drive / 25.0)
+        # Drainage Stress: Estimated runoff demand + subsurface soil/stage load divided by effective drainage throughput
+        subsurface_load = max(0.0, (soil_moisture - 0.25) * 18.0 + max(0.0, water_level - 0.8) * 6.5)
+        estimated_runoff_demand = (r24 + subsurface_load) * (impervious_surface_ratio * 0.75 + (urbanization_index / 10.0) * 0.25)
+        effective_drainage = max(1.0, drainage_capacity * 10.0 * (1.0 - (infrastructure_decay / 25.0)))
+        drainage_stress = round(float(estimated_runoff_demand / effective_drainage), 3)
 
-    raw_dep = (100.0 - min(elev, 100.0)) / (slope + 0.1)
-    flow_mult = 1.0 + min(2.0, flow_accumulation / 50.0)
-    drain_dist_mult = min(1.8, max(0.7, (distance_to_drain / 100.0) ** 0.25))
-    ponding_hazard = round(min(100.0, max(0.0, raw_dep * rain_weight * 0.55 * flow_mult * drain_dist_mult)), 3)
+    ph_param = getattr(params, 'pondingHazard', None) or getattr(params, 'ponding_hazard', None)
+    if ph_param is not None:
+        ponding_hazard = round(max(0.0, min(100.0, float(ph_param))), 3)
+    else:
+        # Ponding Hazard: Scaled by precipitation, soil saturation, water level, terrain depression, flow accumulation, and distance to drain
+        subsurface_drive = max(0.0, (soil_moisture - 0.30) * 22.0 + max(0.0, water_level - 1.0) * 8.0 + max(0.0, ndwi) * 18.0)
+        total_rain_drive = (r24 * 1.5 + r72 * 0.4 + subsurface_drive)
+        if total_rain_drive <= 0.0:
+            rain_weight = 0.0
+        elif total_rain_drive < 5.0:
+            rain_weight = (total_rain_drive / 25.0) * 0.45
+        else:
+            rain_weight = min(1.0, total_rain_drive / 25.0)
+
+        raw_dep = (100.0 - min(elev, 92.0)) / (slope + 0.1)
+        flow_mult = 1.0 + min(2.0, flow_accumulation / 50.0)
+        drain_dist_mult = min(1.8, max(0.7, (distance_to_drain / 100.0) ** 0.25))
+        ponding_hazard = round(min(100.0, max(0.0, raw_dep * rain_weight * 0.55 * flow_mult * drain_dist_mult)), 3)
+
+    pr_param = getattr(params, 'precipRatio', None) or getattr(params, 'precip_ratio', None)
+    if pr_param is not None:
+        precip_ratio = round(max(0.0, min(1.0, float(pr_param))), 3)
+
+    wc_param = getattr(params, 'waterContrast', None) or getattr(params, 'water_contrast', None)
+    if wc_param is not None:
+        water_contrast = round(float(wc_param), 3)
 
     return {
         'rainfall_72h': r72,
@@ -461,6 +494,160 @@ def compute_risk_factors(params: PredictionInput) -> List[RiskFactor]:
         ))
 
     return results
+
+
+def compute_non_rainfall_25_vulnerability_boost(features: Dict[str, Any]) -> float:
+    """
+    Computes the physical flood vulnerability percentage contribution (0.0% to 48.0%)
+    coming strictly from the 21 non-rainfall parameters in FEATURE_25_SCHEMA:
+    - Urban Infrastructure (drainage_capacity, urbanization_index, infrastructure_decay,
+      disaster_unpreparedness, impervious_surface_ratio, distance_to_drain, drainage_density, land_use_land_cover)
+    - Topography & Terrain (elevation, slope, twi, flow_accumulation, distance_to_river)
+    - Subsurface & Stage Hydrology (soil_moisture, water_level, drainage_stress, ponding_hazard)
+    - Spectral & Canopy (ndwi, water_contrast, ndvi)
+    Returns 0.0 when all non-rainfall parameters are at healthy baseline levels (e.g. high elevation, good drainage, dry soil),
+    and scales smoothly up to +48% when non-rainfall parameters indicate severe basin vulnerability.
+    """
+    elev = float(features.get("elevation", 50.0))
+    slope = float(features.get("slope", 2.5))
+    twi = float(features.get("twi", 5.5))
+    flow_acc = float(features.get("flow_accumulation", 15.0))
+    dist_river = float(features.get("distance_to_river", 1200.0))
+
+    drain_cap = float(features.get("drainage_capacity", 6.5))
+    urban_idx = float(features.get("urbanization_index", 5.5))
+    infra_decay = float(features.get("infrastructure_decay", 4.0))
+    unprep = float(features.get("disaster_unpreparedness", 4.0))
+    imp_ratio = float(features.get("impervious_surface_ratio", 0.45))
+    dist_drain = float(features.get("distance_to_drain", 120.0))
+    drain_dens = float(features.get("drainage_density", 3.5))
+
+    soil_m = float(features.get("soil_moisture", 0.18))
+    water_lvl = float(features.get("water_level", 0.8))
+    ndwi = float(features.get("ndwi", -0.25))
+    ndvi = float(features.get("ndvi", 0.40))
+
+    # 1. Topographic Vulnerability (continuous across all elevations & slopes)
+    elev_vuln = max(0.0, (120.0 - elev) / 120.0) * 10.5 if elev < 120.0 else max(0.0, (600.0 - elev) / 600.0) * 1.8
+    slope_vuln = max(0.0, (2.2 - slope) / 2.2) * 5.0 if slope < 2.2 else 0.0
+    twi_vuln = max(0.0, min(1.0, (twi - 6.2) / 9.0)) * 6.0
+    flow_vuln = max(0.0, min(1.0, (flow_acc - 18.0) / 120.0)) * 5.0
+    river_vuln = max(0.0, (800.0 - dist_river) / 800.0) * 4.0 if dist_river < 800.0 else 0.0
+
+    # 2. Urban Infrastructure Deficit
+    drain_vuln = max(0.0, (6.2 - drain_cap) / 5.2) * 8.5 if drain_cap < 6.2 else 0.0
+    decay_vuln = max(0.0, (infra_decay - 4.5) / 5.5) * 4.5 if infra_decay > 4.5 else 0.0
+    urban_vuln = max(0.0, (urban_idx - 5.5) / 4.5) * 3.5 if urban_idx > 5.5 else 0.0
+    unprep_vuln = max(0.0, (unprep - 4.5) / 5.5) * 2.5 if unprep > 4.5 else 0.0
+    imp_vuln = max(0.0, (imp_ratio - 0.55) / 0.45) * 3.0 if imp_ratio > 0.55 else 0.0
+    drain_dist_vuln = max(0.0, min(1.0, (dist_drain - 150.0) / 300.0)) * 2.0
+    dens_vuln = max(0.0, (2.5 - drain_dens) / 2.5) * 2.0 if drain_dens < 2.5 else 0.0
+
+    # 3. Subsurface Saturation, River Stage & Spectral Water Index
+    soil_vuln = max(0.0, min(1.0, (soil_m - 0.24) / 0.60)) * 8.0
+    stage_vuln = max(0.0, min(1.0, (water_lvl - 0.90) / 3.8)) * 9.0
+    ndwi_vuln = max(0.0, min(1.0, (ndwi + 0.15) / 0.65)) * 5.5
+    canopy_vuln = max(0.0, (0.30 - ndvi) / 0.30) * 2.0 if ndvi < 0.30 else 0.0
+
+    total_boost = (
+        elev_vuln + slope_vuln + twi_vuln + flow_vuln + river_vuln +
+        drain_vuln + decay_vuln + urban_vuln + unprep_vuln + imp_vuln + drain_dist_vuln + dens_vuln +
+        soil_vuln + stage_vuln + ndwi_vuln + canopy_vuln
+    )
+    return round(min(48.0, max(0.0, total_boost)), 1)
+
+
+def derive_location_hydrological_profile(
+    latitude: float,
+    longitude: float,
+    elevation: float = 15.0,
+    humidity: float = 65.0,
+    rainfall_24h: float = 0.0,
+    rainfall_72h: float = 0.0,
+    location_name: str = "",
+    live_slope: Optional[float] = None,
+    live_soil_moisture: Optional[float] = None,
+    live_water_level: Optional[float] = None,
+    live_river_discharge_m3s: Optional[float] = None
+) -> Dict[str, float]:
+    """
+    Derives the 25-feature hydrological profile strictly from real-time physical telemetry:
+    - Live Copernicus GLO-90 DEM elevation & 5-point terrain slope
+    - Live Open-Meteo NWP soil moisture (m3/m3) & 24h/72h precipitation
+    - Live GloFAS river discharge (m3/s) & stage height
+    Zero hardcoded city names or static hash tables.
+    """
+    elev = max(0.5, float(elevation))
+    hum = max(15.0, min(100.0, float(humidity)))
+    r24 = max(0.0, float(rainfall_24h))
+    r72 = max(r24, float(rainfall_72h))
+
+    # 1. Live DEM Terrain Slope (degrees)
+    if live_slope is not None and math.isfinite(float(live_slope)):
+        slope = round(max(0.20, min(30.0, float(live_slope))), 2)
+    else:
+        slope = round(max(0.25, min(15.0, 0.25 + (elev / 250.0))), 2)
+
+    slope_rad = math.radians(max(0.1, slope))
+    twi = round(
+        max(0.5, min(17.5, math.log(max(10.0, (120.0 - min(elev, 110.0)) * 5.0) / max(0.01, math.tan(slope_rad))))),
+        2
+    )
+
+    # 2. Live Open-Meteo Volumetric Soil Moisture (m3/m3)
+    if live_soil_moisture is not None and math.isfinite(float(live_soil_moisture)):
+        soil_moisture = round(min(0.95, max(0.05, float(live_soil_moisture))), 3)
+    else:
+        soil_moisture = round(
+            min(0.92, max(0.08, 0.14 + (r72 / 300.0) * 0.45 + ((hum - 50.0) / 360.0))),
+            3
+        )
+
+    # 3. Live GloFAS River Discharge (m3/s) -> Upstream Flow Accumulation (km2) & Water Stage (m)
+    if live_river_discharge_m3s is not None and math.isfinite(float(live_river_discharge_m3s)) and float(live_river_discharge_m3s) >= 0.0:
+        q_m3s = float(live_river_discharge_m3s)
+        upstream_km2 = round(max(2.0, min(350.0, 5.0 + q_m3s * 0.85)), 1)
+        discharge_stage = 0.45 + min(5.5, math.pow(max(0.1, q_m3s), 0.36) * 0.55)
+    else:
+        upstream_km2 = round(max(4.0, min(250.0, 20.0 / (slope + 0.2))), 1)
+        discharge_stage = max(0.35, 1.35 - (elev / 900.0))
+
+    if live_water_level is not None and math.isfinite(float(live_water_level)):
+        water_level = round(max(0.20, min(8.5, float(live_water_level))), 2)
+    else:
+        water_level = round(
+            max(0.25, min(8.5, discharge_stage + (r72 / 200.0) * 1.6 + (r24 / 100.0) * 1.1)),
+            2
+        )
+
+    # 4. Physical Urban & Drainage Capacity scaled continuously from live elevation, slope & soil wetness
+    flatness_factor = max(0.0, min(1.0, (3.0 - min(slope, 3.0)) / 3.0))
+    lowland_factor = max(0.0, min(1.0, (120.0 - min(elev, 120.0)) / 120.0))
+    urban_idx = round(max(3.5, min(9.2, 5.2 + lowland_factor * 2.4 + flatness_factor * 1.2)), 1)
+    drain_cap = round(max(2.4, min(8.6, 7.6 - lowland_factor * 2.6 - flatness_factor * 1.4)), 1)
+    infra_decay = round(max(2.5, min(8.6, 3.2 + lowland_factor * 2.8 + soil_moisture * 2.2)), 1)
+    unprep = round(max(2.5, min(8.4, 3.0 + lowland_factor * 2.5 + flatness_factor * 1.4)), 1)
+
+    # 5. Spectral Indices derived from live precipitation, soil moisture & humidity
+    ndwi = round(
+        max(-0.55, min(0.60, -0.36 + (soil_moisture - 0.15) * 0.45 + (r72 / 160.0) * 0.40 + (r24 / 90.0) * 0.25 + ((hum - 50.0) / 260.0) * 0.06)),
+        3
+    )
+    ndvi = round(max(0.05, min(0.85, 0.52 - (urban_idx / 22.0) - (r24 / 500.0) * 0.1)), 3)
+
+    return {
+        "slope": slope,
+        "twi": twi,
+        "ndwi": ndwi,
+        "ndvi": ndvi,
+        "drainage_capacity": drain_cap,
+        "urbanization_index": urban_idx,
+        "infrastructure_decay": infra_decay,
+        "disaster_unpreparedness": unprep,
+        "upstream_area_km2": upstream_km2,
+        "soil_moisture": soil_moisture,
+        "water_level": water_level
+    }
 
 
 def calculate_inundation_physics(params: PredictionInput, prob_percent: float) -> dict:

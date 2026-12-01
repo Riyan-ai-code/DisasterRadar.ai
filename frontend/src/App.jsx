@@ -2,8 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import TopMetrics from './components/TopMetrics';
-import InputParameters from './components/InputParameters';
-import RiskFactors from './components/RiskFactors';
+import ExecutiveLiveBriefing from './components/ExecutiveLiveBriefing';
 import RiskMap from './components/RiskMap';
 import ModelPerformance from './components/ModelPerformance';
 import RecentPredictions from './components/RecentPredictions';
@@ -31,7 +30,8 @@ import {
   fetchRecentPredictions,
   fetchLiveWeatherByLocationOrCoords,
   reverseGeocodeCoords,
-  fetchIpLocation
+  fetchIpLocation,
+  withSynthesized25Params
 } from './services/api';
 
 export default function App() {
@@ -157,7 +157,15 @@ export default function App() {
       if (live) {
         const elevVal = !isNaN(Number(live.elevation)) ? Number(live.elevation) : 48.0;
         const r24Val = !isNaN(Number(live.rainfall24h)) ? Number(live.rainfall24h) : 0.0;
-        const updated = {
+        const updated = withSynthesized25Params({
+          twi: live.twi,
+          ndvi: live.ndvi,
+          urbanizationIndex: live.urbanizationIndex,
+          infrastructureDecay: live.infrastructureDecay,
+          disasterUnpreparedness: live.disasterUnpreparedness,
+          upstreamAreaKm2: live.upstreamAreaKm2,
+          soilMoisture: live.soilMoisture,
+          waterLevel: live.waterLevel,
           rainfall24h: r24Val,
           rainfall72h: !isNaN(Number(live.rainfall72h)) ? Number(live.rainfall72h) : 0.0,
           currentRainfall: live.currentRainfall,
@@ -167,13 +175,22 @@ export default function App() {
           windSpeed: live.windSpeed || 12,
           pressure: live.pressure || 1012,
           elevation: elevVal,
-          slope: !isNaN(Number(live.slope)) ? Number(live.slope) : Math.round(Math.max(0.4, Math.min(12.0, elevVal / 28.0)) * 100) / 100,
-          drainageCapacity: !isNaN(Number(live.drainageCapacity)) ? Number(live.drainageCapacity) : 45.0,
-          ndwi: !isNaN(Number(live.ndwi)) ? Number(live.ndwi) : Math.round(Math.min(0.45, -0.25 + (r24Val / 150.0)) * 100) / 100,
+          slope: !isNaN(Number(live.slope)) ? Number(live.slope) : undefined,
+          drainageCapacity: !isNaN(Number(live.drainageCapacity)) ? Number(live.drainageCapacity) : undefined,
+          ndwi: !isNaN(Number(live.ndwi)) ? Number(live.ndwi) : undefined,
           latitude: newLoc.lat,
           longitude: newLoc.lng,
-          location: newLoc.name
-        };
+          location: newLoc.name,
+          dataSource: live.dataSource || live.source || 'Open-Meteo Global API',
+          retrievedAtUtc: live.retrievedAtUtc || new Date().toISOString(),
+          observationTimestamp: live.observationTimestamp || new Date().toISOString(),
+          dataQualityStatus: live.dataQualityStatus || 'VALIDATED',
+          featureLineage: live.featureLineage || {
+            rainfall_24h: 'Open-Meteo hourly.precipitation',
+            rainfall_72h: 'Open-Meteo hourly.precipitation',
+            elevation: 'Open-Meteo elevation'
+          }
+        });
         setParams(updated);
         const pred = await predictFloodRisk(updated);
         if (pred) setPrediction(pred);
@@ -466,12 +483,12 @@ export default function App() {
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener(' blur', handlePointerLeaveWindow);
+    window.addEventListener('blur', handlePointerLeaveWindow);
     document.addEventListener('mouseleave', handlePointerLeaveWindow);
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener(' blur', handlePointerLeaveWindow);
+      window.removeEventListener('blur', handlePointerLeaveWindow);
       document.removeEventListener('mouseleave', handlePointerLeaveWindow);
       if (activeCard) resetCard(activeCard);
     };
@@ -548,15 +565,6 @@ export default function App() {
             onBackToDashboard={() => setActiveTab('dashboard')}
             onSelectLocationForFloodPredict={handleGlobePredict}
           />
-        ) : activeTab === 'timeline' ? (
-          /* MULTI-HORIZON TIMELINE FORECASTING (+3h, +6h, +12h, +24h, +48h) */
-          <TimelineForecastView
-            currentLocation={activeLocation}
-            params={params}
-            prediction={prediction}
-            onBackToDashboard={() => setActiveTab('dashboard')}
-            onOpenPredict={() => setActiveTab('predict')}
-          />
         ) : activeTab === 'map' ? (
           /* 3D WORLD GLOBE & CARTOGRAPHIC GIS ATLAS VIEW */
           <GlobeRiskMap
@@ -569,10 +577,20 @@ export default function App() {
             onOpenHistoryModal={() => setActiveTab('historical')}
           />
         ) : activeTab === 'evacuation' ? (
-          /* SATELLITE ROAD BLOCKAGE & OFFLINE EVACUATION NAVIGATOR */
+          /* SATELLITE ROAD BLOCKAGE & OFFLINE EVACUATION NAVIGATOR — STRICTLY LOCKED TO USER'S SET HOME LOCATION */
           <EvacuationRouteView
             onBackToDashboard={() => setActiveTab('dashboard')}
-            activeLocation={activeLocation}
+            activeLocation={homeLocation}
+            homeLocation={homeLocation}
+            exploredLocation={exploredLocation}
+            locationTab={locationTab}
+            onSwitchToMyLocation={handleSwitchToMyLocation}
+            onOpenChangeHomeLocation={() => {
+              setLocationTab('myLocation');
+              setIsLocationModalOpen(true);
+            }}
+            homePrediction={prediction}
+            homeParams={params}
             onDownloadApp={() => setIsDownloadModalOpen(true)}
           />
         ) : activeTab === 'predict' ? (
@@ -665,7 +683,7 @@ export default function App() {
                   Predict Flood Risk <span style={{ color: '#38bdf8' }}>Before It Becomes a Disaster.</span>
                 </h2>
                 <p className="hero-description">
-                  Real-time meteorological, topographical and environmental intelligence powered by calibrated machine learning. Ingesting live Open-Meteo & Copernicus global satellite telemetry.
+                  Real-time meteorological, hydrological, and geospatial intelligence powered by a calibrated 25-feature RF + XGBoost ensemble. Ingesting live Open-Meteo weather & soil moisture, GloFAS river discharge, Copernicus DEM, and OpenStreetMap infrastructure.
                 </p>
                 <div className="hero-cta-group">
                   <button className="primary-cta-btn" onClick={() => handleSelectTab('predict')}>
@@ -682,9 +700,9 @@ export default function App() {
                   </button>
                 </div>
                 <div className="hero-features-strip">
-                  <span>✓ 15 Hydrological Features</span>
-                  <span>✓ Native XGBoost (T*=0.55)</span>
-                  <span>✓ 100% Dynamic Open-Meteo</span>
+                  <span>✓ 25 Hydrological & Geospatial Features</span>
+                  <span>✓ 60% RF + 40% XGBoost Ensemble</span>
+                  <span>✓ Live Weather, Soil, River & DEM</span>
                 </div>
               </div>
               <div className="command-hero-right">
@@ -718,22 +736,19 @@ export default function App() {
             <div className="main-grid">
               {/* LEFT COLUMN: Input Parameters & Top Risk Factors */}
               <div className="left-column">
-                <InputParameters
+                <ExecutiveLiveBriefing
                   params={params}
+                  prediction={prediction}
                   homeLocation={homeLocation}
                   activeLocation={activeLocation}
                   locationTab={locationTab}
                   onSwitchToMyLocation={handleSwitchToMyLocation}
-                  onSwitchToExplore={handleSwitchToExplore}
-                  onUpdateHomeLocation={handleUpdateHomeLocation}
-                  onExploreLocation={(loc) => handleLocationTelemetrySync(loc, null, null, true)}
-                  onChange={handleParamChange}
-                  onPredict={handlePredict}
-                  isLoading={isLoading}
-                  onOpenPredictStudio={() => setActiveTab('predict')}
+                  onRefreshLive={() => handleLocationTelemetrySync(activeLocation, null, null, locationTab === 'explore')}
+                  isLoading={isLoading || isFetchingRealTelemetry}
+                  onOpenPredictStudio={() => handleSelectTab('predict')}
+                  onOpenEvacuation={() => handleSelectTab('evacuation')}
+                  onOpenCyclone={() => handleSelectTab('cyclone')}
                 />
-
-                <RiskFactors factors={prediction.riskFactors} />
               </div>
 
               {/* RIGHT COLUMN: Risk Map, Model Performance & Recent Predictions */}

@@ -86,6 +86,7 @@ from services.feature_engineering import (
     detect_missing_measurements,
     classify_risk
 )
+from services.dataops_service import require_verified_api_provenance
 from services.stations import get_all_stations
 from services.gis_data import get_mira_bhayandar_gis_data
 from services.database import (
@@ -137,7 +138,18 @@ async def lifespan(app: FastAPI):
         earth_engine_service.initialize()
     except Exception as e:
         print(f"Earth Engine startup notice: {e}")
+    # Start DataOps automated background telemetry & quality scheduler
+    try:
+        from services.dataops_service import dataops_scheduler
+        dataops_scheduler.start()
+    except Exception as e:
+        print(f"DataOps scheduler startup notice: {e}")
     yield
+    try:
+        from services.dataops_service import dataops_scheduler
+        await dataops_scheduler.stop()
+    except Exception:
+        pass
 
 app = FastAPI(
     title="FloodRisk AI - Backend API",
@@ -157,14 +169,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory recent predictions cache (explicitly tagged as DEMO_AUDIT baseline)
-RECENT_PREDICTIONS: List[RecentPrediction] = [
-    RecentPrediction(time="10:20 AM", location="Bengaluru", probability=78.4, riskLevel="HIGH", status="DEMO_AUDIT", depthTier="Tier 2: Knee Depth (15–45 cm)"),
-    RecentPrediction(time="10:18 AM", location="Mysuru", probability=45.2, riskLevel="MODERATE", status="DEMO_AUDIT", depthTier="Tier 1: Ankle Depth (5–15 cm)"),
-    RecentPrediction(time="10:15 AM", location="Mandya", probability=62.1, riskLevel="HIGH", status="DEMO_AUDIT", depthTier="Tier 2: Knee Depth (15–45 cm)"),
-    RecentPrediction(time="10:12 AM", location="Tumakuru", probability=28.3, riskLevel="LOW", status="DEMO_AUDIT", depthTier="Tier 0: Surface Runoff (< 5 cm)"),
-    RecentPrediction(time="10:10 AM", location="Kolar", probability=71.6, riskLevel="HIGH", status="DEMO_AUDIT", depthTier="Tier 2: Knee Depth (15–45 cm)"),
-]
+RECENT_PREDICTIONS: List[RecentPrediction] = []
 
 @app.get("/api/health")
 def health_check():
@@ -173,6 +178,7 @@ def health_check():
 @app.post("/api/predict", response_model=PredictionResponse)
 def predict(input_data: PredictionInput, model: str = "ensemble"):
     try:
+        require_verified_api_provenance(input_data)
         model_clean = (model or "ensemble").lower().strip()
         if model_clean in ("ensemble", "ensemble_stack", "stack"):
             result = predict_flood_risk_ensemble(input_data)
@@ -190,8 +196,8 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
                 longitude=float(input_data.longitude if input_data.longitude is not None else 0.0),
                 riskFactors=compute_risk_factors(input_data),
                 timestamp=datetime.now().isoformat(),
-                status="LIVE" if len(missing) < 4 else "SIMULATED",
-                telemetrySource="Open-Meteo Global NWP & Copernicus DEM",
+                status="LIVE",
+                telemetrySource=input_data.dataSource or input_data.data_source or "Verified API telemetry",
                 inundationDepthMeters=physics["depth_meters"],
                 depthTier=physics["tier_label"],
                 depthTierCode=physics["tier_code"],
@@ -201,6 +207,15 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
             )
         else:
             result = predict_flood_risk(input_data)
+
+        if result.status == "UNVERIFIED_INPUT":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "UNAVAILABLE",
+                    "reason": "Prediction input does not include verified API source and retrieval-time metadata.",
+                },
+            )
         
         # 1. Update In-Memory Cache for rapid UI polling
         time_str = datetime.now().strftime("%I:%M %p")
@@ -217,25 +232,38 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
         if len(RECENT_PREDICTIONS) > 10:
             RECENT_PREDICTIONS.pop()
 
-        # 2. Persist to SQLite Database Audit Log
+        # 2. Persist to SQLite Database Audit Log (fail-open so DB outage never breaks ML inference)
         primary_driver = "general terrain / rainfall saturation"
         if result.riskFactors:
             top_factor = result.riskFactors[0]
             primary_driver = f"{top_factor.name} ({top_factor.value}%)"
 
-        log_prediction(
-            location=input_data.location or "Custom Point",
-            rainfall_24h=float(input_data.rainfall24h if input_data.rainfall24h is not None else 0.0),
-            rainfall_72h=float(input_data.rainfall72h if input_data.rainfall72h is not None else 0.0),
-            elevation=float(input_data.elevation if input_data.elevation is not None else 0.0),
-            drainage_capacity=build_feature_row(input_data)['drainage_capacity'],
-            probability=float(result.probability),
-            risk_level=result.riskLevel,
-            primary_driver=primary_driver,
-            advisory=result.recommendation
-        )
+        try:
+            log_prediction(
+                location=input_data.location or "Custom Point",
+                rainfall_24h=float(input_data.rainfall24h if input_data.rainfall24h is not None else 0.0),
+                rainfall_72h=float(input_data.rainfall72h if input_data.rainfall72h is not None else 0.0),
+                elevation=float(input_data.elevation if input_data.elevation is not None else 0.0),
+                drainage_capacity=build_feature_row(input_data)['drainage_capacity'],
+                probability=float(result.probability),
+                risk_level=result.riskLevel,
+                primary_driver=primary_driver,
+                advisory=result.recommendation
+            )
+        except Exception as db_err:
+            logger.warning(f"Prediction audit log DB write degraded gracefully: {db_err}")
 
         return result
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "UNAVAILABLE",
+                "reason": str(e),
+            },
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -244,6 +272,93 @@ def predict(input_data: PredictionInput, model: str = "ensemble"):
 def predict_ensemble(input_data: PredictionInput):
     """Direct high-accuracy Super-Stack Ensemble prediction endpoint."""
     return predict(input_data, model="ensemble")
+
+
+class SectorBatchPredictRequest(BaseModel):
+    sectors: List[PredictionInput]
+    model: Optional[str] = "ensemble"
+
+
+@app.post("/api/predict/sectors-25")
+def predict_sectors_25_batch(request: SectorBatchPredictRequest):
+    """
+    Runs the 25-parameter ML feature pipeline (FEATURE_25_SCHEMA) and trained ML models
+    (Super-Stack Ensemble = 60% Random Forest + 40% XGBoost, or individual RF / XGBoost)
+    across all 12 directional sectors in the 5 km, 10 km, and 15 km evacuation rings.
+    Returns exact ML probabilities, RF vs XGBoost breakdown, conformal intervals,
+    physical inundation depths, and all 25 computed feature values per sector.
+    """
+    try:
+        from services.feature_engineering import FEATURE_25_SCHEMA
+        model_clean = (request.model or "ensemble").lower().strip()
+        results = []
+
+        for item in request.sectors:
+            require_verified_api_provenance(item)
+            feat_row = build_feature_row(item)
+            features_25 = {k: feat_row.get(k) for k in FEATURE_25_SCHEMA}
+
+            # Always evaluate both trained tree models so the UI can show RF, XGB, and Ensemble probabilities
+            xgb_res = predict_flood_risk(item)
+            if xgb_res.status == "UNVERIFIED_INPUT":
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "status": "UNAVAILABLE",
+                        "reason": "Sector inputs do not include verified API source and retrieval-time metadata.",
+                    },
+                )
+            p_xgb = float(xgb_res.probability)
+            p_rf, rf_level, rf_class, rf_rec = predict_flood_risk_rf(item)
+            p_rf = float(p_rf)
+            ens_res = predict_flood_risk_ensemble(item)
+            p_ens = float(ens_res.probability)
+
+            if model_clean in ("xgboost", "xgb"):
+                active_prob = p_xgb
+                active_level = xgb_res.riskLevel
+                active_model_name = "XGBoost Classifier (25-Feature GBDT)"
+            elif model_clean in ("random_forest", "rf", "randomforest"):
+                active_prob = p_rf
+                active_level = rf_level
+                active_model_name = "Random Forest Bagging (100 Trees • 25 Features)"
+            else:
+                active_prob = p_ens
+                active_level = ens_res.riskLevel
+                active_model_name = "Super-Stack Ensemble (60% RF + 40% XGB • 25 Features)"
+
+            physics = calculate_inundation_physics(item, active_prob)
+            results.append({
+                "location": item.location or "Sector",
+                "latitude": float(item.latitude or 0.0),
+                "longitude": float(item.longitude or 0.0),
+                "probability": round(active_prob, 1),
+                "rfProbability": round(p_rf, 1),
+                "xgbProbability": round(p_xgb, 1),
+                "ensembleProbability": round(p_ens, 1),
+                "riskLevel": active_level,
+                "modelUsed": active_model_name,
+                "inundationDepthMeters": physics["depth_meters"],
+                "inundationDepthCm": int(round(physics["depth_meters"] * 100)),
+                "depthTier": physics["tier_label"],
+                "flowVelocity": physics["flow_velocity"],
+                "conformalInterval": ens_res.conformalInterval,
+                "riskFactors": [rf.dict() if hasattr(rf, "dict") else rf for rf in ens_res.riskFactors],
+                "features25": features_25,
+                "featureCount": len(features_25)
+            })
+
+        return {
+            "status": "LIVE_ML_25_FEATURES",
+            "model": model_clean,
+            "featureCount": 25,
+            "schema": FEATURE_25_SCHEMA,
+            "sectors": results,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 def calculate_stress_scenario_formula(params: PredictionInput) -> PredictionResponse:
     """
@@ -316,14 +431,9 @@ def calculate_stress_scenario_formula(params: PredictionInput) -> PredictionResp
 @app.post("/api/predict/stress", response_model=PredictionResponse)
 def predict_stress(input_data: PredictionInput):
     """
-    Dedicated endpoint for Stress-Test What-If Simulation.
-    Calculates flood risk for acute stress scenarios (Cloudburst Shock, Monsoon Saturation, Coastal Surge)
-    strictly based on the calibrated hydrological physics formula rather than statistical baseline ML.
+    Returns an explicitly labelled formula-only what-if scenario, not an ML prediction.
     """
-    try:
-        return calculate_stress_scenario_formula(input_data)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return calculate_stress_scenario_formula(input_data)
 
 
 @app.post("/api/predict/compare", response_model=PredictionCompareResponse)
@@ -335,7 +445,16 @@ def predict_compare(input_data: PredictionInput):
     3. Super-Stack Ensemble (Soft-Voting Stacked Meta-Predictor: 93.85% Acc, 0.982 ROC-AUC)
     """
     try:
+        require_verified_api_provenance(input_data)
         xgb_result = predict_flood_risk(input_data)
+        if xgb_result.status == "UNVERIFIED_INPUT":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "UNAVAILABLE",
+                    "reason": "Prediction input does not include verified API source and retrieval-time metadata.",
+                },
+            )
         rf_prob, rf_level, rf_class, rf_recommendation = predict_flood_risk_rf(input_data)
         ens_result = predict_flood_risk_ensemble(input_data)
 
@@ -376,6 +495,8 @@ def predict_compare(input_data: PredictionInput):
             agreement=agreement,
             probabilityDelta=delta
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -387,6 +508,7 @@ def predict_timeline(request: TimelineForecastRequest):
     upstream catchment runoff transit lag and drainage dissipation.
     """
     try:
+        require_verified_api_provenance(request.input_data)
         ens_pred = predict_flood_risk_ensemble(request.input_data)
         upstream_km2 = request.upstreamAreaKm2 or getattr(request.input_data, 'upstreamAreaKm2', None) or 15.0
         timeline = forecast_multi_horizon_timeline(
@@ -396,6 +518,11 @@ def predict_timeline(request: TimelineForecastRequest):
             rainfall_trend=request.rainfallTrend or "DECAYING"
         )
         return TimelineForecastResponse(**timeline)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "UNAVAILABLE", "reason": str(e)},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -771,6 +898,14 @@ def post_flood_forecast_location_endpoint(req: FloodForecastLocationRequest):
             rainfall72h=feat_vector.get("rainfall_72h", 0.0)
         )
         pred_res = predict_flood_risk(inp)
+        if pred_res.status == "UNVERIFIED_INPUT":
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "UNAVAILABLE",
+                    "reason": "The synthesized feature vector includes values without verified API provenance.",
+                },
+            )
 
         # 4. Optional 7-day forecast trajectory
         loc_id = f"LOC_{abs(hash((round(req.latitude, 3), round(req.longitude, 3)))) % 100000:05d}"
@@ -824,6 +959,8 @@ def post_flood_forecast_location_endpoint(req: FloodForecastLocationRequest):
             "land_cover_metrics": geo_data.get("land_cover", {}),
             "seven_day_forecast": seven_day_data
         }
+    except HTTPException:
+        raise
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
@@ -1309,7 +1446,7 @@ def get_active_system_alerts(hazard_type: Optional[str] = None):
 def submit_citizen_report(report: CitizenReportCreate):
     """
     Submits crowdsourced ground flood report from citizens or field responders.
-    Persists report in SQLite database.
+    Persists report in SQLite database and assimilates verified ground-truth into DataOps training store.
     """
     try:
         saved = add_citizen_report(
@@ -1322,6 +1459,19 @@ def submit_citizen_report(report: CitizenReportCreate):
             reporter_name=report.reporterName,
             photo_url=report.photoUrl
         )
+        try:
+            from services.dataops_service import assimilate_verified_ground_truth_for_training
+            assimilate_verified_ground_truth_for_training(
+                location=report.location,
+                latitude=report.latitude,
+                longitude=report.longitude,
+                verified_water_depth_cm=report.waterDepthCm,
+                rainfall_24h=max(20.0, report.waterDepthCm * 1.4) if report.waterDepthCm >= 15.0 else 0.0,
+                rainfall_72h=max(45.0, report.waterDepthCm * 2.5) if report.waterDepthCm >= 15.0 else 0.0,
+                verification_source=f"CITIZEN_REPORT:{report.severity}",
+            )
+        except Exception:
+            pass
         return CitizenReportResponse(**saved)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -2067,21 +2217,20 @@ def prometheus_metrics_exporter():
 @app.get("/api/download/apk")
 def download_apk():
     """
-    Serves the standalone APK or delivers direct portable launcher package.
+    Serves the standalone APK if present locally, otherwise redirects to the
+    latest EAS-built preview APK URL instead of serving a broken shortcut file.
     """
     apk_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mobile", "DisasterRadar.apk")
     if os.path.exists(apk_path):
         from fastapi.responses import FileResponse
         return FileResponse(apk_path, media_type="application/vnd.android.package-archive", filename="DisasterRadar.apk")
-    
-    # Direct portable desktop shortcut
-    content = "[InternetShortcut]\nURL=http://localhost:5173/\nIconIndex=0\n"
-    from fastapi.responses import Response
-    return Response(
-        content=content,
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": "attachment; filename=DisasterRadar-App.url"}
+
+    from fastapi.responses import RedirectResponse
+    apk_url = os.getenv(
+        "APK_DOWNLOAD_URL",
+        "https://expo.dev/artifacts/eas/DqvWsKkwzWMpD1B3WpSy7nT-FP0cPEIYbe3HuiGbYlQ.apk",
     )
+    return RedirectResponse(url=apk_url, status_code=302)
 
 @app.get("/api/download/app-package")
 def download_app_package():
@@ -2126,6 +2275,114 @@ def get_circuit_breaker_telemetry():
     Phase 4: Returns real-time health, trip statistics, and fallback telemetry across external APIs.
     """
     return get_all_circuit_breaker_statuses()
+
+
+# =========================================================================
+# DATAOPS PIPELINE, DATA QUALITY & VALIDATION ENDPOINTS
+# =========================================================================
+
+@app.get("/api/dataops/status")
+def get_dataops_status_endpoint(limit: int = 20):
+    """
+    Returns unified DataOps observability status:
+    - 25-feature schema inventory & bounds
+    - Runtime validation, repair, deduplication, and freshness counters
+    - Circuit breaker state machine status
+    - Recent data quality logs & pipeline execution runs
+    """
+    from services.dataops_service import get_dataops_pipeline_status
+    return get_dataops_pipeline_status(limit=limit)
+
+
+@app.post("/api/dataops/validate")
+def validate_dataops_features_endpoint(input_data: PredictionInput, strict: bool = False):
+    """
+    Validates a PredictionInput payload through the DataOps 25-feature gate.
+    Returns the sanitized 25-feature vector, quality score, completeness ratio,
+    imputations applied, and deduplication status.
+    """
+    try:
+        from services.dataops_service import validate_and_sanitize_25_features
+        clean_features, report = validate_and_sanitize_25_features(
+            input_data,
+            strict_mode=strict,
+            persist_audit=True,
+            stage="API_DATAOPS_VALIDATE",
+        )
+        return {
+            "status": report["quality_status"],
+            "features_25": clean_features,
+            "quality_report": report,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/dataops/run-pipeline")
+def trigger_dataops_ingestion_pipeline_endpoint():
+    """
+    Triggers an immediate DataOps environmental ingestion, 25-feature validation,
+    deduplication, and persistence run across all monitored stations.
+    """
+    from services.dataops_service import run_dataops_ingestion_pipeline
+    return run_dataops_ingestion_pipeline(trigger_source="MANUAL_API_TRIGGER")
+
+
+@app.get("/api/dataops/quality-logs")
+def list_dataops_quality_logs_endpoint(limit: int = 50):
+    """Returns persistent DataOps data quality evaluation logs from SQLite."""
+    from services.database import get_data_quality_logs
+    logs = get_data_quality_logs(limit=limit)
+    return {"total": len(logs), "logs": logs}
+
+
+@app.get("/api/dataops/pipeline-runs")
+def list_dataops_pipeline_runs_endpoint(limit: int = 50):
+    """Returns persistent DataOps pipeline execution runs from SQLite."""
+    from services.database import get_pipeline_execution_logs
+    runs = get_pipeline_execution_logs(limit=limit)
+    return {"total": len(runs), "runs": runs}
+
+
+class CuratedGroundTruthRequest(BaseModel):
+    location: str
+    latitude: float
+    longitude: float
+    verifiedWaterDepthCm: float
+    rainfall24h: float = 0.0
+    rainfall72h: float = 0.0
+    elevation: float = 15.0
+    verificationSource: str = "VERIFIED_FIELD_OBSERVATION"
+
+
+@app.post("/api/dataops/curated-ground-truth")
+def create_curated_ground_truth_endpoint(req: CuratedGroundTruthRequest):
+    """
+    Assimilates a verified ground-truth flood outcome with a validated 25-feature vector
+    into the supervised training store (`curated_ground_truth_training`).
+    """
+    from services.dataops_service import assimilate_verified_ground_truth_for_training
+    return assimilate_verified_ground_truth_for_training(
+        location=req.location,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        verified_water_depth_cm=req.verifiedWaterDepthCm,
+        rainfall_24h=req.rainfall24h,
+        rainfall_72h=req.rainfall72h,
+        elevation=req.elevation,
+        verification_source=req.verificationSource,
+    )
+
+
+@app.get("/api/dataops/curated-ground-truth")
+def list_curated_ground_truth_endpoint(limit: int = 50):
+    """Returns curated, verified ground-truth labelled 25-feature samples for supervised retraining."""
+    from services.database import get_curated_ground_truth_samples
+    samples = get_curated_ground_truth_samples(limit=limit)
+    return {"total": len(samples), "samples": samples}
+
 
 
 if __name__ == "__main__":

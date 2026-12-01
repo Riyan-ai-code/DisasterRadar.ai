@@ -401,9 +401,36 @@ def fetch_live_gdacs_nio_cyclones() -> List[Dict[str, Any]]:
     active_nio = []
     try:
         url = getattr(settings, "GDACS_TC_URL", "https://www.gdacs.org/gdacsapi/api/events/geteventlist/MAP?eventtypes=TC")
-        resp = requests.get(url, timeout=4.0, headers={"User-Agent": "DisasterRadar-MultiHazard/2.0"})
-        if resp.status_code == 200:
-            data = resp.json()
+        try:
+            from services.dataops_service import (
+                execute_with_retry_and_breaker,
+                validate_external_api_payload,
+            )
+        except ModuleNotFoundError:
+            from backend.services.dataops_service import (
+                execute_with_retry_and_breaker,
+                validate_external_api_payload,
+            )
+
+        def _query_gdacs():
+            r = requests.get(url, timeout=4.0, headers={"User-Agent": "DisasterRadar-MultiHazard/2.0"})
+            if r.status_code != 200:
+                raise RuntimeError(f"GDACS HTTP {r.status_code}")
+            return r.json()
+
+        data = execute_with_retry_and_breaker(
+            operation_name="gdacs_cyclone_feed",
+            func=_query_gdacs,
+            fallback_func=None,
+            breaker_name="gdacs_cyclone_feed",
+            max_retries=2,
+            base_delay_sec=0.15,
+        )
+        schema_check = validate_external_api_payload("gdacs", data)
+        if not schema_check["is_valid"]:
+            raise ValueError(f"GDACS schema validation failed: {schema_check['issues']}")
+
+        if isinstance(data, dict):
             features = data.get("features", [])
             for feat in features:
                 props = feat.get("properties", {})
@@ -473,11 +500,38 @@ def fetch_live_coastal_maritime_telemetry() -> List[CoastalStationWindTelemetry]
 
     stations_out: List[CoastalStationWindTelemetry] = []
     try:
-        resp = requests.get(url, timeout=4.0)
-        if resp.status_code == 200:
-            payload = resp.json()
-            if isinstance(payload, dict):
-                payload = [payload]
+        try:
+            from services.dataops_service import (
+                execute_with_retry_and_breaker,
+                validate_external_api_payload,
+            )
+        except ModuleNotFoundError:
+            from backend.services.dataops_service import (
+                execute_with_retry_and_breaker,
+                validate_external_api_payload,
+            )
+
+        def _query_maritime():
+            r = requests.get(url, timeout=4.0)
+            if r.status_code != 200:
+                raise RuntimeError(f"Open-Meteo Maritime HTTP {r.status_code}")
+            return r.json()
+
+        payload = execute_with_retry_and_breaker(
+            operation_name="open_meteo_maritime_telemetry",
+            func=_query_maritime,
+            fallback_func=None,
+            breaker_name="open_meteo_weather",
+            max_retries=2,
+            base_delay_sec=0.1,
+        )
+        if isinstance(payload, dict):
+            payload = [payload]
+
+        if isinstance(payload, list) and len(payload) > 0:
+            first_check = validate_external_api_payload("open_meteo", payload[0])
+            if not first_check["is_valid"]:
+                raise ValueError(f"Open-Meteo maritime schema failed: {first_check['issues']}")
 
             for idx, item in enumerate(payload):
                 meta = MARITIME_MONITORING_STATIONS[idx] if idx < len(MARITIME_MONITORING_STATIONS) else MARITIME_MONITORING_STATIONS[0]

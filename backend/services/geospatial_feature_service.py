@@ -235,7 +235,8 @@ def synthesize_25_feature_vector(
 ) -> Dict[str, float]:
     """
     Synthesizes the strict 25-feature vector required by XGBoost and Super-Stack ensemble.
-    Preserves exact feature names, physical dimensions, and scientific bounds.
+    Delegates to canonical `build_feature_row()` and `validate_and_sanitize_25_features()`
+    so that physical dimensions, units, and training-distribution calibration are 100% unified.
     """
     if weather_data is None:
         weather_data = fetch_live_open_meteo_rainfall(latitude, longitude)
@@ -250,62 +251,58 @@ def synthesize_25_feature_vector(
     slope = float(slope_info.get("mean", 1.5))
     ndvi = float(spectral_info.get("ndvi", 0.35))
     ndwi = float(spectral_info.get("ndwi", -0.15))
-    water_contrast = float(spectral_info.get("water_contrast", -0.10))
     twi = float(hydro_info.get("twi", 8.5))
     flow_acc = float(hydro_info.get("flow_accumulation", 150.0))
-    ponding = float(hydro_info.get("ponding_hazard", 30.0))
 
     impervious = float(lc_info.get("impervious_surface_ratio", 0.30))
-    urban_idx = float(lc_info.get("urbanization_index", 0.35))
-    lulc = float(lc_info.get("land_use_land_cover", 3.0))
+    raw_urban = float(lc_info.get("urbanization_index", 0.35))
+    # Align urbanization_index to [1.0, 10.0] scale used in training & build_feature_row
+    urban_idx_10 = round(max(1.0, min(10.0, raw_urban * 10.0 if raw_urban <= 1.0 else raw_urban)), 1)
+    # Align drainage_capacity to [1.0, 10.0] m3/s scale used in training & build_feature_row
+    drainage_cap_10 = round(max(1.0, min(10.0, 8.5 - (impervious * 4.5))), 1)
 
-    # Rainfall parameters
-    r1h = float(weather_data.get("rainfall_1h", weather_data.get("current_rainfall", 0.0)))
-    r3h = float(weather_data.get("rainfall_3h", r1h * 2.2))
     r24h = float(weather_data.get("rainfall_24h", 0.0))
-    r72h = float(weather_data.get("rainfall_72h", 0.0))
-    precip_ratio = float(weather_data.get("precip_ratio", round(r72h / (r24h + 1.0), 3)))
+    r72h = max(r24h, float(weather_data.get("rainfall_72h", 0.0)))
+    r1h = float(weather_data.get("rainfall_1h", weather_data.get("current_rainfall", 0.0)))
 
-    # Drainage & infrastructure physics
-    drainage_capacity = max(10.0, min(100.0, 85.0 - (impervious * 40.0) - (ponding * 0.15)))
-    drainage_stress = max(0.0, min(100.0, (r24h * 1.2 + r72h * 0.4) / max(0.2, (drainage_capacity / 50.0))))
-    water_level = max(0.0, min(10.0, round((r24h * 0.035) + max(0.0, ndwi) * 2.0, 2)))
-    soil_moisture = max(5.0, min(98.0, round(35.0 + (r72h * 0.35) + (twi * 1.5), 1)))
+    try:
+        from models.schemas import PredictionInput
+        from services.dataops_service import validate_and_sanitize_25_features
+    except ModuleNotFoundError:
+        from backend.models.schemas import PredictionInput
+        from backend.services.dataops_service import validate_and_sanitize_25_features
 
-    dist_drain = max(10.0, min(1500.0, round(300.0 * (1.0 - urban_idx) + 50.0, 1)))
-    drain_density = max(0.1, min(10.0, round(urban_idx * 4.5 + 0.8, 2)))
-    dist_river = max(50.0, min(8000.0, round(max(100.0, 3000.0 - (water_contrast * 2000.0)), 1)))
+    inp = PredictionInput(
+        location=weather_data.get("location", f"Coords ({latitude:.3f}, {longitude:.3f})"),
+        latitude=float(latitude),
+        longitude=float(longitude),
+        rainfall24h=r24h,
+        rainfall72h=r72h,
+        currentRainfall=r1h,
+        elevation=elevation,
+        slope=slope,
+        twi=twi,
+        ndwi=ndwi,
+        ndvi=ndvi,
+        drainageCapacity=drainage_cap_10,
+        urbanizationIndex=urban_idx_10,
+        upstreamAreaKm2=min(350.0, max(0.5, flow_acc)),
+        temperature=float(weather_data.get("temperature", 25.0)),
+        humidity=float(weather_data.get("humidity", 65.0)),
+        pressure=float(weather_data.get("pressure", 1012.0)),
+        windSpeed=float(weather_data.get("wind_speed", 12.0)),
+        dataSource=str(weather_data.get("source") or "Open-Meteo & Copernicus geospatial extraction"),
+        retrievedAtUtc=str(weather_data.get("retrieved_at_utc") or geospatial_features.get("extracted_at_utc") or datetime.now(timezone.utc).isoformat()),
+        observationTimestamp=str(weather_data.get("observation_timestamp") or geospatial_features.get("observation_dates", [datetime.now(timezone.utc).isoformat()])[0]),
+        dataQualityStatus=str(weather_data.get("data_quality_status") or "VALIDATED"),
+    )
 
-    decay = max(10.0, min(90.0, round(25.0 + urban_idx * 20.0, 1)))
-    unpreparedness = max(5.0, min(85.0, round(30.0 + (impervious * 25.0), 1)))
-
-    vector = {
-        'rainfall_72h': round(r72h, 2),
-        'drainage_stress': round(drainage_stress, 2),
-        'precip_ratio': round(precip_ratio, 3),
-        'rainfall_24h': round(r24h, 2),
-        'ponding_hazard': round(ponding, 3),
-        'rainfall_1h': round(r1h, 2),
-        'rainfall_3h': round(r3h, 2),
-        'soil_moisture': round(soil_moisture, 2),
-        'water_level': round(water_level, 2),
-        'drainage_capacity': round(drainage_capacity, 2),
-        'urbanization_index': round(urban_idx, 3),
-        'infrastructure_decay': round(decay, 2),
-        'disaster_unpreparedness': round(unpreparedness, 2),
-        'impervious_surface_ratio': round(impervious, 3),
-        'distance_to_drain': round(dist_drain, 1),
-        'drainage_density': round(drain_density, 2),
-        'land_use_land_cover': round(lulc, 1),
-        'slope': round(slope, 2),
-        'elevation': round(elevation, 2),
-        'twi': round(twi, 2),
-        'flow_accumulation': round(flow_acc, 1),
-        'distance_to_river': round(dist_river, 1),
-        'ndwi': round(ndwi, 4),
-        'water_contrast': round(water_contrast, 4),
-        'ndvi': round(ndvi, 4)
-    }
+    vector, _ = validate_and_sanitize_25_features(
+        inp,
+        strict_mode=False,
+        persist_audit=True,
+        stage="GEOSPATIAL_25_SYNTHESIS",
+    )
 
     # Schema integrity check
     for f in FEATURE_25_SCHEMA:

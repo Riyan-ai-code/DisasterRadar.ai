@@ -256,27 +256,20 @@ Every model in **DisasterRadar.ai** is purpose-built for a specific operational 
 
 ---
 
-## 📊 Datasets & Hydrological Feature Schema
+## 📊 Datasets, 25-Feature Hydrological Schema & Unified DataOps Gate
 
-The hydrological models ingest **15 standardized features** combining satellite remote sensing, ground weather telemetry, and civil infrastructure metrics:
+The hydrological models (`models/flood_model.json` and `models/random_forest_model.json`) ingest **25 standardized features** (`FEATURE_25_SCHEMA`) partitioned across four thematic pillars and protected by the **Unified Production DataOps Layer** ([`backend/services/dataops_service.py`](backend/services/dataops_service.py)):
 
-| # | Feature Key | Category | Physical Unit / Scale | Description |
-| :-: | :--- | :--- | :--- | :--- |
-| 1 | `rainfall_24h` | Meteorological | mm | Short-term 24-hour cumulative rainfall |
-| 2 | `rainfall_72h` | Meteorological | mm | Long-term 72-hour antecedent rainfall |
-| 3 | `precip_ratio` | Hydrological | Ratio [0, 1] | Ratio of 24h to 72h precipitation (intensity burst indicator) |
-| 4 | `elevation` | Topographical | meters [0 - 1000] | Digital Elevation Model (DEM) terrain height above mean sea level |
-| 5 | `slope` | Topographical | degrees [0 - 60] | Gradient steepness influencing surface runoff velocity |
-| 6 | `twi` | Topographical | Index [0 - 25] | Topographic Wetness Index ($\ln(a / \tan\beta)$) |
-| 7 | `ndwi` | Remote Sensing | Index [-1.0, 1.0] | Normalized Difference Water Index (detects surface standing water) |
-| 8 | `ndvi` | Remote Sensing | Index [-1.0, 1.0] | Normalized Difference Vegetation Index (soil absorption capacity) |
-| 9 | `ponding_hazard` | Hydrological | Score [0 - 10] | Inundation accumulation potential in natural terrain depressions |
-| 10 | `water_contrast` | Remote Sensing | Score [0 - 10] | Spectral contrast ratio of water surface to surrounding terrain |
-| 11 | `drainage_capacity` | Infrastructure | Index [0 - 100] | Municipal stormwater network throughput capacity |
-| 12 | `drainage_stress` | Infrastructure | Index [0 - 10] | Current surcharge pressure on stormwater outfalls |
-| 13 | `urbanization_index` | Municipal | Index [0 - 10] | Impervious concrete/asphalt surface coverage ratio |
-| 14 | `infrastructure_decay`| Municipal | Index [0 - 10] | Structural deterioration of storm drains and embankments |
-| 15 | `disaster_unpreparedness` | Civil Defense | Index [0 - 10] | Municipal vulnerability & readiness gap index |
+- **Hydrology & Storm (9 features — 55% weight)**: `rainfall_72h`, `drainage_stress`, `precip_ratio`, `rainfall_24h`, `ponding_hazard`, `rainfall_1h`, `rainfall_3h`, `soil_moisture`, `water_level`
+- **Urban Infrastructure (8 features — 20% weight)**: `drainage_capacity`, `urbanization_index`, `infrastructure_decay`, `disaster_unpreparedness`, `impervious_surface_ratio`, `distance_to_drain`, `drainage_density`, `land_use_land_cover`
+- **Topography & Terrain (5 features — 15% weight)**: `slope`, `elevation`, `twi`, `flow_accumulation`, `distance_to_river`
+- **Spectral & Canopy (3 features — 10% weight)**: `ndwi`, `water_contrast`, `ndvi`
+
+### 🛡️ Unified DataOps Capabilities (`backend/services/dataops_service.py`)
+1. **Upstream API Schema, Freshness & Circuit Breaker Gateway**: Validates Open-Meteo, NASA POWER (GPM IMERG), Copernicus/GEE, and GDACS cyclone payloads via `validate_external_api_payload()` and `evaluate_data_freshness()`, wrapped in exponential backoff retries + 5 service circuit breakers (`execute_with_retry_and_breaker`).
+2. **Canonical 25-Feature Validation, Monotonicity & Imputation Gate**: `validate_and_sanitize_25_features()` guarantees 25/25 feature completeness, finite float types, physical bounds (`FEATURE_25_BOUNDS`), and temporal precipitation monotonicity (`rainfall_72h >= rainfall_24h >= rainfall_3h >= rainfall_1h`) before every XGBoost and Random Forest inference.
+3. **SHA-256 Deduplication & Multi-Worker Lease Scheduler**: Deduplicates observations (`check_observation_duplicate` & `ingest_station_telemetry`), runs a lease-locked background scheduler (`DataOpsBackgroundScheduler`), separates unlabelled NWP telemetry from verified ground-truth training labels (`curated_ground_truth_training`), and persists audit lineage in `data_quality_log` and `pipeline_execution_log`.
+4. **DataOps REST Endpoints**: `GET /api/dataops/status`, `POST /api/dataops/validate`, `POST /api/dataops/run-pipeline`, `GET /api/dataops/quality-logs`, `GET /api/dataops/pipeline-runs`, and `GET/POST /api/dataops/curated-ground-truth`.
 
 ---
 

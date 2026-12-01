@@ -3,82 +3,72 @@ import React, { useState, useEffect } from 'react';
 // Real, EAS-built sideloadable APK — replaces the old Capacitor-instructions placeholder.
 // Update this after each new build (run `npx eas-cli build:list --platform android --limit 1 --json`
 // from mobile/ and take artifacts.buildUrl).
-const APK_DOWNLOAD_URL = 'https://expo.dev/artifacts/eas/DqvWsKkwzWMpD1B3WpSy7nT-FP0cPEIYbe3HuiGbYlQ.apk';
-const APK_VERSION_LABEL = 'v1.0.0 (Preview build)';
+const APK_DOWNLOAD_URL =
+  import.meta.env.VITE_APK_DOWNLOAD_URL ||
+  'https://expo.dev/artifacts/eas/DqvWsKkwzWMpD1B3WpSy7nT-FP0cPEIYbe3HuiGbYlQ.apk';
+const APK_VERSION_LABEL = import.meta.env.VITE_APK_VERSION_LABEL || 'v1.0.0 (Preview build)';
 
 export default function InstallAppModal({ isOpen, onClose }) {
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [deferredPrompt, setDeferredPrompt] = useState(() => (
+    typeof window !== 'undefined' ? window.__deferredInstallPrompt || null : null
+  ));
   const [activePlatform, setActivePlatform] = useState('android'); // 'android' | 'pc' | 'ios' | 'apk'
   const [installSuccess, setInstallSuccess] = useState(false);
+  const [installNotice, setInstallNotice] = useState('');
 
   useEffect(() => {
-    // Listen for the native browser PWA install event
+    if (typeof window !== 'undefined' && window.__deferredInstallPrompt) {
+      setDeferredPrompt(window.__deferredInstallPrompt);
+    }
+
     const handleBeforeInstall = (e) => {
       e.preventDefault();
+      window.__deferredInstallPrompt = e;
       setDeferredPrompt(e);
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-
-    window.addEventListener('appinstalled', () => {
+    const handleInstalled = () => {
       setInstallSuccess(true);
+      window.__deferredInstallPrompt = null;
       setDeferredPrompt(null);
-    });
+      setInstallNotice('');
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleInstalled);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleInstalled);
     };
   }, []);
 
   if (!isOpen) return null;
 
-  // 1-Click Direct Standalone App Launcher Generator
-  const handleDownloadAppLauncher = () => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
-    const content = `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DisasterRadar.ai App Launcher</title>
-<meta http-equiv="refresh" content="0; url=${origin}/">
-<style>
-  body { background: #080c16; color: #38bdf8; font-family: system-ui, sans-serif; text-align: center; padding: 60px 20px; }
-  .btn { display: inline-block; background: #0284c7; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; margin-top: 20px; }
-</style>
-</head>
-<body>
-  <h2>Launching DisasterRadar.ai Platform...</h2>
-  <p>Connecting to flood risk intelligence server at: <strong>${origin}</strong></p>
-  <a class="btn" href="${origin}/">Open DisasterRadar Dashboard</a>
-  <script>window.location.href = "${origin}/";</script>
-</body>
-</html>`;
-    const element = document.createElement('a');
-    const file = new Blob([content], { type: 'text/html' });
-    element.href = URL.createObjectURL(file);
-    element.download = 'DisasterRadar-App.html';
-    document.body.appendChild(element);
-    element.click();
-    document.body.removeChild(element);
-    setInstallSuccess(true);
-  };
-
-  // Trigger 1-Click Native Install Prompt or Direct Standalone Download
+  // Trigger 1-Click Native PWA Install Prompt or show honest browser instructions
   const handleTriggerNativeInstall = async () => {
-    if (deferredPrompt) {
+    const promptObj = deferredPrompt || (typeof window !== 'undefined' ? window.__deferredInstallPrompt : null);
+    if (promptObj) {
       try {
-        deferredPrompt.prompt();
-        const choice = await deferredPrompt.userChoice;
+        promptObj.prompt();
+        const choice = await promptObj.userChoice;
         if (choice && choice.outcome === 'accepted') {
           setInstallSuccess(true);
+          setInstallNotice('');
         }
+        window.__deferredInstallPrompt = null;
         setDeferredPrompt(null);
-      } catch (err) {
-        handleDownloadAppLauncher();
+      } catch {
+        setInstallNotice('Use your browser menu (⋮ → Install app) or download the Native Android APK tab below.');
       }
     } else {
-      handleDownloadAppLauncher();
+      const isIos = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
+      if (isIos) {
+        setActivePlatform('ios');
+        setInstallNotice('On iPhone/iPad, tap Safari Share → "Add to Home Screen".');
+      } else {
+        setInstallNotice('Browser install prompt is not active here (ensure HTTPS or use Chrome/Edge address bar Install icon, or download the Native Android APK below).');
+      }
     }
   };
 
@@ -202,6 +192,11 @@ export default function InstallAppModal({ isOpen, onClose }) {
               <span>{installSuccess ? '✓ Installed on Device!' : 'Install to Device Now'}</span>
             </button>
           </div>
+          {installNotice && (
+            <div style={{ marginTop: '10px', fontSize: '0.72rem', color: '#fbbf24', background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '6px', padding: '8px 10px' }}>
+              {installNotice}
+            </div>
+          )}
         </div>
 
         {/* Platform Selection Tabs */}
@@ -380,8 +375,9 @@ export default function InstallAppModal({ isOpen, onClose }) {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '14px' }}>
                 <a
-                  href="http://localhost:8000/api/download/apk"
-                  download="DisasterRadar.apk"
+                  href={APK_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -403,11 +399,11 @@ export default function InstallAppModal({ isOpen, onClose }) {
                     <polyline points="7 10 12 15 17 10"/>
                     <line x1="12" y1="15" x2="12" y2="3"/>
                   </svg>
-                  <span>Download APK</span>
+                  <span>Download Android APK</span>
                 </a>
 
                 <button
-                  onClick={handleDownloadAppLauncher}
+                  onClick={handleTriggerNativeInstall}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -429,7 +425,7 @@ export default function InstallAppModal({ isOpen, onClose }) {
                     <line x1="12" y1="12" x2="12" y2="21"/>
                     <path d="M20.88 18.09A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.29"/>
                   </svg>
-                  <span>Standalone App</span>
+                  <span>Install Web App (PWA)</span>
                 </button>
               </div>
 

@@ -113,3 +113,15 @@ class Settings:
             }
 
 settings = Settings()
+
+# Normalize relative model paths against the repository root. Environment files in
+# backend/ historically used ../models while root .env used models/, which could
+# cause a valid native model artifact to be resolved differently by cwd.
+for _model_attr in ("XGB_MODEL_PATH", "RF_MODEL_PATH", "METRICS_PATH", "RF_METRICS_PATH"):
+    _model_value = getattr(settings, _model_attr)
+    _model_path = Path(_model_value)
+    if not _model_path.is_absolute():
+        _resolved = (BASE_DIR / _model_path).resolve()
+        if not _resolved.exists():
+            _resolved = (ROOT_DIR / _model_path).resolve()
+        setattr(settings, _model_attr, str(_resolved))

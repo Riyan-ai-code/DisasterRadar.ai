@@ -1,5 +1,5 @@
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 import requests
 from typing import List, Dict, Any
 from models.schemas import StationData
@@ -47,25 +47,72 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
     url = (
         f"https://api.open-meteo.com/v1/forecast?"
         f"latitude={lats}&longitude={lngs}&"
-        f"hourly=precipitation,rain,temperature_2m,relative_humidity_2m&"
+        f"current=precipitation,temperature_2m,relative_humidity_2m&"
+        f"hourly=precipitation,rain,temperature_2m,relative_humidity_2m,soil_moisture_0_to_1cm&"
         f"past_days=3&forecast_days=1&timezone=auto"
+    )
+    flood_url = (
+        f"https://flood-api.open-meteo.com/v1/flood?"
+        f"latitude={lats}&longitude={lngs}&"
+        f"daily=river_discharge&forecast_days=1"
     )
 
     results: List[StationData] = []
 
     try:
-        resp = requests.get(url, timeout=5)
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, dict):
-                data = [data]  # single location edge case
-            
+        try:
+            from services.dataops_service import (
+                execute_with_retry_and_breaker,
+                validate_external_api_payload,
+            )
+        except ModuleNotFoundError:
+            from backend.services.dataops_service import (
+                execute_with_retry_and_breaker,
+                validate_external_api_payload,
+            )
+
+        def _query_batch_stations():
+            r = requests.get(url, timeout=5)
+            if r.status_code != 200:
+                raise RuntimeError(f"Open-Meteo stations batch HTTP {r.status_code}")
+            return r.json()
+
+        data = execute_with_retry_and_breaker(
+            operation_name="open_meteo_batch_stations",
+            func=_query_batch_stations,
+            fallback_func=None,
+            breaker_name="open_meteo_weather",
+            max_retries=2,
+            base_delay_sec=0.1,
+        )
+        if isinstance(data, dict):
+            data = [data]  # single location edge case
+
+        if isinstance(data, list) and len(data) > 0:
+            first_check = validate_external_api_payload("open_meteo", data[0])
+            if not first_check["is_valid"]:
+                raise ValueError(f"Open-Meteo batch station schema violation: {first_check['issues']}")
+
+            # Batch-fetch live GloFAS river discharge (m3/s) for all stations
+            flood_discharges = []
+            try:
+                f_resp = requests.get(flood_url, timeout=3.5)
+                if f_resp.status_code == 200:
+                    f_json = f_resp.json()
+                    f_list = [f_json] if isinstance(f_json, dict) else (f_json if isinstance(f_json, list) else [])
+                    for f_item in f_list:
+                        q_vals = (f_item.get("daily") or {}).get("river_discharge", [])
+                        flood_discharges.append(float(q_vals[0]) if q_vals and q_vals[0] is not None else None)
+            except Exception:
+                flood_discharges = []
+
             for idx, loc_data in enumerate(data):
                 meta = STATION_METADATA[idx] if idx < len(STATION_METADATA) else {"name": f"Station {idx}", "lat": 0, "lng": 0, "base_elev": 15.0}
-                hourly = loc_data.get("hourly", {})
-                precip = hourly.get("precipitation", []) or hourly.get("rain", [])
-                
-                # Compute 24h and 72h actual rainfall
+                hourly = loc_data.get("hourly", {}) if isinstance(loc_data, dict) else {}
+                precip_raw = hourly.get("precipitation", []) or hourly.get("rain", [])
+                precip = [float(x or 0.0) for x in (precip_raw if isinstance(precip_raw, list) else [])]
+
+                # Compute 24h and 72h actual rainfall with temporal monotonicity
                 if len(precip) >= 72:
                     r72 = sum(precip[-72:])
                     r24 = sum(precip[-24:])
@@ -75,21 +122,40 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
                 else:
                     r24, r72 = 0.0, 0.0
 
-                r24 = round(float(r24), 1)
-                r72 = round(float(r72), 1)
+                r24 = round(max(0.0, float(r24)), 1)
+                r72 = round(max(r24, float(r72)), 1)
 
                 temps = hourly.get("temperature_2m", [26.0])
                 hums = hourly.get("relative_humidity_2m", [75.0])
+                sm_raw = hourly.get("soil_moisture_0_to_1cm", [])
+                live_sm = float(sm_raw[-1]) if sm_raw and sm_raw[-1] is not None else None
+                live_q = flood_discharges[idx] if idx < len(flood_discharges) else None
                 cur_temp = round(float(temps[-1]), 1) if temps else 26.0
                 cur_hum = round(float(hums[-1]), 1) if hums else 75.0
                 elev = float(loc_data.get("elevation", meta.get("base_elev", 15.0)))
+                hourly_times = hourly.get("time", [])
+                observation_at = str(hourly_times[-1]) if hourly_times else datetime.now(timezone.utc).isoformat()
 
-                # 100% Dynamic Machine Learning flood probability inference
+                # 100% Dynamic Machine Learning flood probability inference from live telemetry
                 stn_depth = 0.0
                 stn_tier = "Tier 0: Surface Runoff"
+                stn_status = "LIVE"
                 try:
                     from services.ensemble_predictor import predict_flood_risk_ensemble
+                    from services.feature_engineering import derive_location_hydrological_profile
                     from models.schemas import PredictionInput
+
+                    loc_prof = derive_location_hydrological_profile(
+                        latitude=meta["lat"],
+                        longitude=meta["lng"],
+                        elevation=elev,
+                        humidity=cur_hum,
+                        rainfall_24h=r24,
+                        rainfall_72h=r72,
+                        location_name=meta["name"],
+                        live_soil_moisture=live_sm,
+                        live_river_discharge_m3s=live_q
+                    )
                     
                     stn_pred = predict_flood_risk_ensemble(PredictionInput(
                         rainfall24h=r24,
@@ -101,7 +167,28 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
                         elevation=elev,
                         latitude=meta["lat"],
                         longitude=meta["lng"],
-                        location=meta["name"]
+                        location=meta["name"],
+                        slope=loc_prof["slope"],
+                        twi=loc_prof["twi"],
+                        ndwi=loc_prof["ndwi"],
+                        ndvi=loc_prof["ndvi"],
+                        drainageCapacity=loc_prof["drainage_capacity"],
+                        urbanizationIndex=loc_prof["urbanization_index"],
+                        infrastructureDecay=loc_prof["infrastructure_decay"],
+                        disasterUnpreparedness=loc_prof["disaster_unpreparedness"],
+                        upstreamAreaKm2=loc_prof["upstream_area_km2"],
+                        soilMoisture=loc_prof["soil_moisture"],
+                        waterLevel=loc_prof["water_level"],
+                        dataSource="Open-Meteo batch stations",
+                        retrievedAtUtc=datetime.now(timezone.utc).isoformat(),
+                        observationTimestamp=observation_at,
+                        dataQualityStatus="VALIDATED",
+                        featureLineage={
+                            "rainfall_24h": "Open-Meteo hourly.precipitation",
+                            "rainfall_72h": "Open-Meteo hourly.precipitation",
+                            "elevation": "Open-Meteo elevation",
+                            "soil_moisture": "Open-Meteo soil_moisture_0_to_1cm",
+                        },
                     ))
                     prob = float(stn_pred.probability)
                     risk_key = stn_pred.riskClass.lower()
@@ -109,15 +196,12 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
                     stn_depth = float(stn_pred.inundationDepthMeters or 0.0)
                     stn_tier = str(stn_pred.depthTier or "Tier 0: Surface Runoff")
                 except Exception as ml_err:
-                    # Fallback formula if ML pipeline is initializing
-                    elev_factor = max(0.0, min(1.0, (800.0 - elev) / 800.0))
-                    rain_score = (r72 / 180.0) * 0.45 + (r24 / 90.0) * 0.35
-                    hum_factor = ((cur_hum - 50.0) / 50.0) * 0.10
-                    raw_score = rain_score + (elev_factor * 0.10) + hum_factor
-                    prob = round(max(3.5, min(96.8, (raw_score * 75.0) + (15.0 if r24 > 30 else 5.0))), 1)
-                    risk_key, risk_label = _compute_risk_level(prob)
-                    stn_depth = round(max(0.0, (r24 / 100.0) * 0.4), 2)
-                    stn_tier = "Tier 1: Ankle Depth" if stn_depth > 0.05 else "Tier 0: Surface Runoff"
+                    prob = 0.0
+                    risk_key = "unavailable"
+                    risk_label = "Data/Model Unavailable"
+                    stn_depth = 0.0
+                    stn_tier = "Unavailable"
+                    stn_status = "UNAVAILABLE"
 
                 results.append(StationData(
                     name=meta["name"],
@@ -133,8 +217,8 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
                     hum=cur_hum,
                     source="Open-Meteo Global NWP & Copernicus DEM",
                     last_updated=datetime.now().isoformat(),
-                    status="LIVE",
-                    missing_measurements=[],
+                    status=stn_status,
+                    missing_measurements=[] if stn_status == "LIVE" else ["model_inference"],
                     inundationDepthMeters=stn_depth,
                     depthTier=stn_tier
                 ))
@@ -144,7 +228,7 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
     except Exception as e:
         print(f"Failed to fetch live stations from Open-Meteo: {e}")
 
-    # Explicit offline baseline fallback - clearly badged as SIMULATED
+    # Do not fabricate station predictions. Represent unavailable observations explicitly.
     fallback_list = []
     now_iso = datetime.now().isoformat()
     for s in STATION_METADATA:
@@ -152,20 +236,20 @@ def fetch_live_stations_from_open_meteo() -> List[StationData]:
             name=s["name"],
             lat=s["lat"],
             lng=s["lng"],
-            risk="moderate",
-            level="Simulated Baseline (Offline)",
-            prob=42.0,
-            r24=15.0,
-            r72=35.0,
+            risk="unavailable",
+            level="Data Unavailable",
+            prob=0.0,
+            r24=0.0,
+            r72=0.0,
             elev=s["base_elev"],
-            temp=26.0,
-            hum=75.0,
-            source="Simulated Offline Baseline (Open-Meteo Offline)",
+            temp=0.0,
+            hum=0.0,
+            source="Open-Meteo unavailable",
             last_updated=now_iso,
-            status="SIMULATED",
+            status="UNAVAILABLE",
             missing_measurements=["precipitation", "rain", "temperature_2m", "relative_humidity_2m"],
-            inundationDepthMeters=0.10,
-            depthTier="Tier 1: Ankle Depth (Simulated)"
+            inundationDepthMeters=0.0,
+            depthTier="Unavailable"
         ))
     return fallback_list
 

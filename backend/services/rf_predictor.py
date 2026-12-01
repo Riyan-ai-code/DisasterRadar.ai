@@ -11,7 +11,11 @@ import json
 import numpy as np
 from models.schemas import PredictionInput
 from config import settings
-from services.feature_engineering import build_feature_row, classify_risk
+from services.feature_engineering import (
+    build_feature_row,
+    classify_risk,
+    FEATURE_25_SCHEMA
+)
 
 _rf_model = None
 
@@ -49,33 +53,34 @@ def _predict_tree(tree: dict, sample_vec: np.ndarray) -> np.ndarray:
 def predict_flood_risk_rf(params: PredictionInput):
     """Returns (probability_percent, risk_level, risk_class, recommendation)."""
     model = get_rf_model()
-    features = build_feature_row(params)
+    if model is None or not model["trees"]:
+        raise RuntimeError("Random Forest flood model is unavailable")
 
-    if model is not None and model["trees"]:
-        sample = np.array([features.get(name, 0.0) for name in model["feature_names"]])
-        tree_probs = [_predict_tree(tree, sample) for tree in model["trees"]]
-        prob_raw = float(np.mean(tree_probs, axis=0)[1])
-        prob_percent = round(min(100.0, max(0.0, prob_raw * 100.0)), 1)
-    else:
-        # Neutral fallback if the model file is not present
-        prob_percent = 50.0
+    try:
+        try:
+            from services.dataops_service import validate_and_sanitize_25_features
+        except ModuleNotFoundError:
+            from backend.services.dataops_service import validate_and_sanitize_25_features
+        features, _ = validate_and_sanitize_25_features(
+            params,
+            strict_mode=True,
+            persist_audit=False,
+            stage="RF_INFERENCE",
+        )
+    except Exception:
+        raise
 
-    # Apply physical SCS-CN runoff bounds for dry and light-rain regimes
-    r24 = float(getattr(params, 'rainfall24h', 0.0) or 0.0)
-    r72 = float(getattr(params, 'rainfall72h', 0.0) or 0.0)
-    if r24 == 0.0 and r72 == 0.0:
-        prob_percent = 0.0
-    elif r24 <= 5.0 and r72 <= 15.0:
-        rain_factor = (r24 / 5.0) * 0.6 + (r72 / 15.0) * 0.4
-        prob_percent = min(round(rain_factor * 18.0, 1), prob_percent)
-    elif r24 == 0.0 and r72 <= 25.0:
-        prob_percent = min(round((r72 / 25.0) * 12.0, 1), prob_percent)
-    elif r24 <= 15.0 and r72 <= 38.0:
-        light_factor = max((r24 - 5.0) / 10.0, (r72 - 15.0) / 23.0, 0.0)
-        prob_percent = min(round(18.5 + min(1.0, light_factor) * 10.5, 1), prob_percent)
-    elif r24 <= 32.0 and r72 <= 68.0:
-        mod_factor = max((r24 - 15.0) / 17.0, (r72 - 38.0) / 30.0, 0.0)
-        prob_percent = min(round(31.0 + min(1.0, mod_factor) * 25.0, 1), prob_percent)
+    if model["feature_names"] != FEATURE_25_SCHEMA:
+        raise ValueError("Random Forest model feature names/order do not match FEATURE_25_SCHEMA")
+    sample = np.asarray([features[name] for name in FEATURE_25_SCHEMA], dtype=float)
+    if sample.shape != (len(FEATURE_25_SCHEMA),) or not np.isfinite(sample).all():
+        raise ValueError(f"Invalid Random Forest input vector shape or values: {sample.shape}")
+
+    tree_probs = [_predict_tree(tree, sample) for tree in model["trees"]]
+    prob_raw = float(np.mean(tree_probs, axis=0)[1])
+    if not np.isfinite(prob_raw) or not 0.0 <= prob_raw <= 1.0:
+        raise ValueError(f"Invalid Random Forest probability: {prob_raw}")
+    prob_percent = round(prob_raw * 100.0, 1)
 
     risk_level, risk_class, recommendation = classify_risk(prob_percent)
     return prob_percent, risk_level, risk_class, recommendation

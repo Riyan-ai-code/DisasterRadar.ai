@@ -62,9 +62,36 @@ def fetch_nasa_satellite_telemetry(
 
     if api_url:
         try:
-            resp = requests.get(api_url, params=params, headers=headers, timeout=3.5)
-            if resp.status_code == 200:
-                data = resp.json()
+            try:
+                from services.dataops_service import (
+                    execute_with_retry_and_breaker,
+                    validate_external_api_payload,
+                )
+            except ModuleNotFoundError:
+                from backend.services.dataops_service import (
+                    execute_with_retry_and_breaker,
+                    validate_external_api_payload,
+                )
+
+            def _query_nasa():
+                r = requests.get(api_url, params=params, headers=headers, timeout=3.5)
+                if r.status_code != 200:
+                    raise RuntimeError(f"NASA POWER HTTP {r.status_code}")
+                return r.json()
+
+            data = execute_with_retry_and_breaker(
+                operation_name="nasa_power_telemetry",
+                func=_query_nasa,
+                fallback_func=None,
+                breaker_name="nasa_power_satellite",
+                max_retries=1,
+                base_delay_sec=0.1,
+            )
+            schema_check = validate_external_api_payload("nasa_power", data)
+            if not schema_check["is_valid"]:
+                raise ValueError(f"NASA POWER schema validation failed: {schema_check['issues']}")
+
+            if isinstance(data, dict):
                 properties = data.get("properties", {}).get("parameter", {})
                 precip_series = properties.get("PRECTOTCORR", {})
                 root_wet_series = properties.get("GWETROOT", {})
