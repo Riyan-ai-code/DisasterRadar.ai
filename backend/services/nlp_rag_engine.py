@@ -151,16 +151,22 @@ except Exception:
 
 
 def load_sop_corpus() -> List[Dict[str, Any]]:
-    base_docs: List[Dict[str, Any]] = []
-    if SOP_CORPUS_PATH.exists():
-        with open(SOP_CORPUS_PATH, "r", encoding="utf-8") as f:
-            base_docs = json.load(f)
+    """
+    Loads real ingested PDF/document chunks from rag_registry.db when available;
+    falls back to ndma_imd_sop_corpus.json only when the registry is empty.
+    """
     if load_ingested_chunks_as_corpus_docs is not None:
         try:
-            base_docs.extend(load_ingested_chunks_as_corpus_docs())
+            ingested_docs = load_ingested_chunks_as_corpus_docs()
+            if ingested_docs:
+                return ingested_docs
         except Exception:
             pass
-    return base_docs
+
+    if SOP_CORPUS_PATH.exists():
+        with open(SOP_CORPUS_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
 
 
 def _tokenize(text: str) -> List[str]:
