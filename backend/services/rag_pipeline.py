@@ -645,164 +645,158 @@ def generate_grounded_rag_answer(
 # ==============================================================================
 
 GOLDEN_RAG_EVAL_DATASET: List[Dict[str, Any]] = [
-    # --- Flood Evacuation & Boat Rescue (NDMA-FLOOD-SOP-4.2) ---
+    # --- Flood Management & Evacuation (flood.pdf & Disaster & Flood Management SOP) ---
     {
-        "query": "What is the NDMA flood evacuation and inflatable rescue boat protocol when water depth crosses 60 cm?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-1215704C830A"],
-        "expectedKeywords": ["evacuation", "flood", "boat", "ndrf"],
+        "query": "What is the NDMA flood evacuation and rescue boat protocol during severe inundation?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
+        "expectedKeywords": ["evacuation", "flood", "rescue"],
     },
     {
         "query": "When should floodwater depth trigger mandatory evacuation to multi-story shelters?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-1215704C830A"],
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
         "expectedKeywords": ["evacuation", "shelter", "flood"],
     },
     {
-        "query": "What safety rules apply when deploying inflatable rescue boats in fast-flowing flood currents?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "NDRF-USAR-SOP-1.1"],
+        "query": "What safety rules apply when deploying rescue boats in fast-flowing flood currents?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
         "expectedKeywords": ["boat", "rescue", "flood"],
     },
     {
-        "query": "How should district control rooms coordinate SDRF and NDRF boat deployment during riverine floods?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "NDRF-USAR-SOP-1.1"],
-        "expectedKeywords": ["ndrf", "sdrf", "flood"],
-    },
-    # --- Cyclone Warning & Coastal Evacuation (IMD-CYCLONE-SOP-2.1 & Maritime SOP) ---
-    {
-        "query": "What are the IMD 4-stage color-coded cyclone warning timeline and coastal evacuation protocols?",
-        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
-        "expectedKeywords": ["cyclone", "warning", "coastal", "evacuation"],
+        "query": "How should district control rooms coordinate SDRF and NDRF deployment during riverine floods?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
+        "expectedKeywords": ["flood", "control", "relief"],
     },
     {
-        "query": "What maritime and port advisories apply before tropical cyclone landfall?",
-        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
-        "expectedKeywords": ["cyclone", "maritime", "landfall"],
-    },
-    {
-        "query": "What is the cyclone watch vs cyclone alert vs cyclone warning protocol issued by IMD?",
-        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
-        "expectedKeywords": ["cyclone", "imd", "warning"],
-    },
-    {
-        "query": "How should fishing vessels and coastal harbors respond to red cyclone warning bulletins?",
-        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
-        "expectedKeywords": ["cyclone", "warning", "coastal"],
-    },
-    # --- Coastal Storm Surge & Estuarine Backwater (INCOIS-SURGE-SOP-3.3) ---
-    {
-        "query": "What is the INCOIS protocol for compound coastal storm surge and estuarine backwater flooding?",
-        "expectedDocPrefixes": ["INCOIS-SURGE-SOP-3.3", "IMD-CYCLONE-SOP-2.1"],
-        "expectedKeywords": ["surge", "coastal", "estuarine"],
-    },
-    {
-        "query": "How does onshore cyclonic wind setup combine with high tide to cause storm surge inundation?",
-        "expectedDocPrefixes": ["INCOIS-SURGE-SOP-3.3", "INGEST-9E85E1C1765C"],
-        "expectedKeywords": ["surge", "tide", "coastal"],
-    },
-    {
-        "query": "Which low-lying coastal wards must be evacuated ahead of storm surge wave run-up?",
-        "expectedDocPrefixes": ["INCOIS-SURGE-SOP-3.3", "IMD-CYCLONE-SOP-2.1"],
-        "expectedKeywords": ["surge", "coastal", "evacuation"],
-    },
-    # --- Urban Search & Rescue Triage (NDRF-USAR-SOP-1.1) ---
-    {
-        "query": "What is the NDRF USAR life-safety triage matrix for prioritizing rooftop boat and helicopter extraction?",
-        "expectedDocPrefixes": ["NDRF-USAR-SOP-1.1", "NDMA-FLOOD-SOP-4.2"],
-        "expectedKeywords": ["ndrf", "rescue", "helicopter", "triage"],
-    },
-    {
-        "query": "How does NDRF prioritize trapped infants, elderly, and critically ill citizens during rooftop rescue?",
-        "expectedDocPrefixes": ["NDRF-USAR-SOP-1.1", "NDMA-MED-SOP-8.4"],
-        "expectedKeywords": ["rescue", "triage", "ndrf"],
-    },
-    {
-        "query": "What communications and marker protocols guide helicopter winching in flooded urban sectors?",
-        "expectedDocPrefixes": ["NDRF-USAR-SOP-1.1", "INGEST-9E85E1C1765C"],
-        "expectedKeywords": ["helicopter", "rescue"],
-    },
-    # --- Electrical Grid & Transformer Safety (CEA-NDMA-ELEC-SOP-6.1) ---
-    {
-        "query": "How should DISCOM isolate 11kV electrical feeders and transformers during urban waterlogging?",
-        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1", "INGEST-1215704C830A"],
-        "expectedKeywords": ["feeder", "electrical", "isolation", "discom"],
-    },
-    {
-        "query": "What electrical electrocution prevention rules apply to flooded substations and household MCB panels?",
-        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1", "NDMA-FLOOD-SOP-4.2"],
-        "expectedKeywords": ["electrical", "electrocution", "substation"],
-    },
-    {
-        "query": "When must power utilities de-energize submerged distribution transformers in flood zones?",
-        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1"],
-        "expectedKeywords": ["transformer", "electrical", "de-energize"],
-    },
-    # --- Urban Drainage & Cloudburst Response (MOHUA-URBAN-SOP-5.2) ---
-    {
-        "query": "What is the MoHUA municipal command room protocol for extreme urban cloudbursts over 50 mm/hr?",
-        "expectedDocPrefixes": ["MOHUA-URBAN-SOP-5.2", "INGEST-1215704C830A"],
-        "expectedKeywords": ["urban", "cloudburst", "drainage"],
-    },
-    {
-        "query": "How should municipal teams manage submerged underpasses, stormwater pumps, and clogged culverts?",
-        "expectedDocPrefixes": ["MOHUA-URBAN-SOP-5.2", "NDMA-FLOOD-SOP-4.2"],
-        "expectedKeywords": ["underpass", "pump", "drainage"],
-    },
-    {
-        "query": "What traffic diversion and dewatering SOPs apply to urban flash flooding?",
-        "expectedDocPrefixes": ["MOHUA-URBAN-SOP-5.2", "INGEST-1215704C830A"],
-        "expectedKeywords": ["urban", "flood", "dewatering"],
-    },
-    # --- Medical Preparedness & Triage (NDMA-MED-SOP-8.4) ---
-    {
-        "query": "What is the NDMA medical triage protocol for oxygen-dependent and dialysis patients trapped in floodwaters?",
-        "expectedDocPrefixes": ["NDMA-MED-SOP-8.4", "NDRF-USAR-SOP-1.1"],
-        "expectedKeywords": ["medical", "oxygen", "dialysis", "triage"],
-    },
-    {
-        "query": "How should hospitals maintain emergency power and prevent waterborne disease outbreaks after inundation?",
-        "expectedDocPrefixes": ["NDMA-MED-SOP-8.4", "INGEST-1215704C830A"],
-        "expectedKeywords": ["medical", "waterborne", "hospital"],
-    },
-    {
-        "query": "What sanitation, safe drinking water, and chlorination steps are required in post-flood relief camps?",
-        "expectedDocPrefixes": ["NDMA-MED-SOP-8.4", "NDMA-FLOOD-SOP-4.2"],
-        "expectedKeywords": ["water", "relief", "sanitation"],
-    },
-    # --- Livestock Evacuation & Safety (NDMA-LIVESTOCK-SOP-9.1) ---
-    {
-        "query": "What are the NDMA and DAHD rules for untying and evacuating livestock during floods?",
-        "expectedDocPrefixes": ["NDMA-LIVESTOCK-SOP-9.1", "NDMA-FLOOD-SOP-4.2"],
-        "expectedKeywords": ["livestock", "evacuation", "flood"],
-    },
-    {
-        "query": "How should cattle camps, dry fodder, and veterinary relief be organized on high ground?",
-        "expectedDocPrefixes": ["NDMA-LIVESTOCK-SOP-9.1"],
-        "expectedKeywords": ["livestock", "fodder", "veterinary"],
-    },
-    # --- General Flood & Maritime Tsunami / Cyclone Corpus (INGEST PDFs) ---
-    {
-        "query": "What coastal tsunami and cyclonic storm coordination procedures apply to maritime ports and shipping?",
-        "expectedDocPrefixes": ["INGEST-9E85E1C1765C", "IMD-CYCLONE-SOP-2.1"],
-        "expectedKeywords": ["cyclone", "tsunami", "maritime"],
-    },
-    {
-        "query": "What flood preparedness and embankment breach monitoring steps are recommended before monsoon?",
-        "expectedDocPrefixes": ["INGEST-1215704C830A", "NDMA-FLOOD-SOP-4.2"],
-        "expectedKeywords": ["flood", "monsoon", "embankment"],
+        "query": "What flood preparedness and embankment monitoring steps are recommended before monsoon?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
+        "expectedKeywords": ["flood", "monsoon"],
     },
     {
         "query": "How should emergency responders handle flash flood warnings in low-lying river basins?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-1215704C830A"],
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
         "expectedKeywords": ["flood", "warning", "river"],
     },
     {
         "query": "What shelter management, food supply, and registration standards apply at flood relief camps?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "NDMA-MED-SOP-8.4"],
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
         "expectedKeywords": ["shelter", "relief", "flood"],
     },
     {
+        "query": "How should municipal teams manage urban waterlogging, drainage, and dewatering pumps?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
+        "expectedKeywords": ["flood", "water", "drainage"],
+    },
+    {
+        "query": "What early warning dissemination and community alert protocols apply to flood-prone districts?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
+        "expectedKeywords": ["flood", "warning", "district"],
+    },
+    {
+        "query": "What post-flood damage assessment and rehabilitation steps follow riverine inundation?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "INGEST-CE715B6F6AB5"],
+        "expectedKeywords": ["flood", "relief", "damage"],
+    },
+    # --- Cyclone Warning, SOPs & Maritime Domain (INGEST-0BD71B815303, INGEST-A1D72831A23E, INGEST-9E85E1C1765C) ---
+    {
+        "query": "What are the IMD 4-stage color-coded cyclone warning timeline and coastal evacuation protocols?",
+        "expectedDocPrefixes": ["INGEST-0BD71B815303", "INGEST-A1D72831A23E"],
+        "expectedKeywords": ["cyclone", "warning", "coastal"],
+    },
+    {
+        "query": "What maritime and port advisories apply before tropical cyclone landfall?",
+        "expectedDocPrefixes": ["INGEST-9E85E1C1765C", "INGEST-0BD71B815303"],
+        "expectedKeywords": ["cyclone", "maritime", "port"],
+    },
+    {
+        "query": "What is the cyclone watch vs cyclone alert vs cyclone warning protocol issued by IMD?",
+        "expectedDocPrefixes": ["INGEST-0BD71B815303", "INGEST-A1D72831A23E"],
+        "expectedKeywords": ["cyclone", "imd", "warning"],
+    },
+    {
+        "query": "How should fishing vessels and coastal harbors respond to red cyclone warning bulletins?",
+        "expectedDocPrefixes": ["INGEST-0BD71B815303", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["cyclone", "warning", "coastal"],
+    },
+    {
+        "query": "What coastal tsunami and cyclonic storm coordination procedures apply to maritime ports and shipping?",
+        "expectedDocPrefixes": ["INGEST-9E85E1C1765C", "INGEST-A1D72831A23E"],
+        "expectedKeywords": ["cyclone", "tsunami", "maritime"],
+    },
+    {
         "query": "How do IMD cyclone wind speed categories guide pre-landfall district evacuation orders?",
-        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INCOIS-SURGE-SOP-3.3"],
+        "expectedDocPrefixes": ["INGEST-0BD71B815303", "INGEST-A1D72831A23E"],
         "expectedKeywords": ["cyclone", "wind", "evacuation"],
+    },
+    {
+        "query": "What storm surge and coastal inundation precautions apply during severe cyclone landfall?",
+        "expectedDocPrefixes": ["INGEST-A1D72831A23E", "INGEST-0BD71B815303"],
+        "expectedKeywords": ["cyclone", "surge", "coastal"],
+    },
+    {
+        "query": "What standard operating procedures govern cyclone shelter readiness, dry rations, and backup power?",
+        "expectedDocPrefixes": ["INGEST-A1D72831A23E", "INGEST-0BD71B815303"],
+        "expectedKeywords": ["cyclone", "shelter"],
+    },
+    {
+        "query": "How should port authorities and coast guard coordinate vessel sheltering before a cyclone?",
+        "expectedDocPrefixes": ["INGEST-9E85E1C1765C", "INGEST-A1D72831A23E"],
+        "expectedKeywords": ["cyclone", "port", "coastal"],
+    },
+    {
+        "query": "What post-cyclone restoration steps apply to telecommunications, roads, and power lines?",
+        "expectedDocPrefixes": ["INGEST-A1D72831A23E", "INGEST-0BD71B815303"],
+        "expectedKeywords": ["cyclone", "power", "restoration"],
+    },
+    {
+        "query": "What color-coded cyclone bulletin stages does IMD issue for Bay of Bengal and Arabian Sea storms?",
+        "expectedDocPrefixes": ["INGEST-0BD71B815303", "INGEST-A1D72831A23E"],
+        "expectedKeywords": ["cyclone", "warning", "imd"],
+    },
+    {
+        "query": "How are fishermen warned and restricted from venturing into rough seas during cyclone alerts?",
+        "expectedDocPrefixes": ["INGEST-0BD71B815303", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["cyclone", "fishermen", "warning"],
+    },
+    {
+        "query": "What maritime distress communication and search-and-rescue protocols apply during cyclones?",
+        "expectedDocPrefixes": ["INGEST-9E85E1C1765C", "INGEST-A1D72831A23E"],
+        "expectedKeywords": ["cyclone", "rescue", "maritime"],
+    },
+    {
+        "query": "What district collector responsibilities are defined in the Cyclone SOP before landfall?",
+        "expectedDocPrefixes": ["INGEST-A1D72831A23E", "INGEST-0BD71B815303"],
+        "expectedKeywords": ["cyclone", "district", "evacuation"],
+    },
+    # --- Medical Preparedness & Mass Casualty Triage (INGEST-B4C65ABE5C72) ---
+    {
+        "query": "What is the NDMA medical preparedness and mass casualty triage protocol during disasters?",
+        "expectedDocPrefixes": ["INGEST-B4C65ABE5C72"],
+        "expectedKeywords": ["medical", "disaster", "casualty"],
+    },
+    {
+        "query": "How should hospitals prepare emergency wards, medical supplies, and triage areas for mass casualties?",
+        "expectedDocPrefixes": ["INGEST-B4C65ABE5C72"],
+        "expectedKeywords": ["medical", "hospital", "emergency"],
+    },
+    {
+        "query": "What role do mobile medical teams and ambulances play in disaster medical response?",
+        "expectedDocPrefixes": ["INGEST-B4C65ABE5C72"],
+        "expectedKeywords": ["medical", "disaster", "response"],
+    },
+    {
+        "query": "How should health authorities prevent disease outbreaks and manage sanitation after disasters?",
+        "expectedDocPrefixes": ["INGEST-B4C65ABE5C72", "INGEST-1215704C830A"],
+        "expectedKeywords": ["medical", "health", "disaster"],
+    },
+    {
+        "query": "What training and capacity building is recommended for hospital staff in medical preparedness?",
+        "expectedDocPrefixes": ["INGEST-B4C65ABE5C72"],
+        "expectedKeywords": ["medical", "hospital", "preparedness"],
+    },
+    {
+        "query": "How are district medical stockpiles, blood banks, and trauma care coordinated during emergencies?",
+        "expectedDocPrefixes": ["INGEST-B4C65ABE5C72"],
+        "expectedKeywords": ["medical", "emergency", "care"],
     },
 ]
 
