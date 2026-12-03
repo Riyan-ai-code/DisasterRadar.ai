@@ -31,7 +31,7 @@ export default function AiExplainerView({
   const [autoReadAloud, setAutoReadAloud] = useState(true);
   const [geminiApiKey, setGeminiApiKey] = useState(() => {
     try {
-      return localStorage.getItem('floodrisk_gemini_key') || import.meta.env.VITE_GEMINI_API_KEY || '';
+      return localStorage.getItem('floodrisk_gemini_key') || '';
     } catch {
       return '';
     }

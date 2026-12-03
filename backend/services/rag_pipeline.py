@@ -273,35 +273,94 @@ def _call_gemini_rest(system_prompt: str, user_prompt: str, model_name: str) -> 
     return None, {}
 
 
+def _call_openai_compatible_rest(
+    url: str, api_key: str, model_name: str, system_prompt: str, user_prompt: str
+) -> Tuple[Optional[str], Dict[str, Any]]:
+    """Calls an OpenAI-compatible Chat Completions endpoint (xAI Grok or Groq)."""
+    if not api_key:
+        return None, {}
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": 0.15,
+        "max_tokens": 650,
+    }
+    try:
+        resp = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=12,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            text = (
+                ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            ).strip()
+            if text:
+                usage_raw = data.get("usage") or {}
+                usage = {
+                    "promptTokenCount": usage_raw.get("prompt_tokens", 0),
+                    "candidatesTokenCount": usage_raw.get("completion_tokens", 0),
+                }
+                return text, usage
+    except Exception:
+        pass
+    return None, {}
+
+
 def _generate_with_fallback(
     system_prompt: str,
     user_prompt: str,
     primary_model: str,
 ) -> Tuple[Optional[str], Optional[str], Dict[str, Any], List[Dict[str, str]]]:
     """
-    #11 Resilience: tries primary model then fallback chain, skipping models whose
-    circuit breaker is OPEN. Returns (text, model_used, usage, attempts).
+    #11 Resilience: tries Gemini primary + fallback chain, then fails over to
+    xAI Grok (XAI_API_KEY) or Groq (GROQ_API_KEY), skipping models whose circuit breaker is OPEN.
     """
-    if not _gemini_api_key():
-        return None, None, {}, []
-
-    chain: List[str] = []
-    for m in (primary_model, *_GEMINI_FALLBACK_CHAIN):
-        if m and m not in chain:
-            chain.append(m)
-
     attempts: List[Dict[str, str]] = []
-    for model in chain:
-        if GEMINI_BREAKER.is_open(model):
-            attempts.append({"model": model, "status": "SKIPPED_CIRCUIT_OPEN"})
+
+    if _gemini_api_key():
+        chain: List[str] = []
+        for m in (primary_model, *_GEMINI_FALLBACK_CHAIN):
+            if m and m not in chain:
+                chain.append(m)
+
+        for model in chain:
+            if GEMINI_BREAKER.is_open(model):
+                attempts.append({"model": model, "status": "SKIPPED_CIRCUIT_OPEN"})
+                continue
+            text, usage = _call_gemini_rest(system_prompt, user_prompt, model_name=model)
+            if text:
+                GEMINI_BREAKER.record_success(model)
+                attempts.append({"model": model, "status": "OK"})
+                return text, model, usage, attempts
+            GEMINI_BREAKER.record_failure(model)
+            attempts.append({"model": model, "status": "FAILED"})
+
+    # Cross-provider failover: Gemini -> xAI Grok -> Groq
+    failover_providers = [
+        ("xai", "https://api.x.ai/v1/chat/completions", os.getenv("XAI_API_KEY", "").strip(), os.getenv("XAI_MODEL", "grok-3-mini")),
+        ("groq", "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_API_KEY", "").strip(), os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")),
+    ]
+    for provider_name, endpoint_url, key, model_name in failover_providers:
+        if not key:
             continue
-        text, usage = _call_gemini_rest(system_prompt, user_prompt, model_name=model)
+        breaker_key = f"{provider_name}:{model_name}"
+        if GEMINI_BREAKER.is_open(breaker_key):
+            attempts.append({"model": breaker_key, "status": "SKIPPED_CIRCUIT_OPEN"})
+            continue
+        text, usage = _call_openai_compatible_rest(endpoint_url, key, model_name, system_prompt, user_prompt)
         if text:
-            GEMINI_BREAKER.record_success(model)
-            attempts.append({"model": model, "status": "OK"})
-            return text, model, usage, attempts
-        GEMINI_BREAKER.record_failure(model)
-        attempts.append({"model": model, "status": "FAILED"})
+            GEMINI_BREAKER.record_success(breaker_key)
+            attempts.append({"model": breaker_key, "status": f"OK_{provider_name.upper()}_FAILOVER"})
+            return text, breaker_key, usage, attempts
+        GEMINI_BREAKER.record_failure(breaker_key)
+        attempts.append({"model": breaker_key, "status": "FAILED"})
+
     return None, None, {}, attempts
 
 
@@ -586,36 +645,175 @@ def generate_grounded_rag_answer(
 # ==============================================================================
 
 GOLDEN_RAG_EVAL_DATASET: List[Dict[str, Any]] = [
+    # --- Flood Evacuation & Boat Rescue (NDMA-FLOOD-SOP-4.2) ---
     {
         "query": "What is the NDMA flood evacuation and inflatable rescue boat protocol when water depth crosses 60 cm?",
-        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-"],
+        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-1215704C830A"],
         "expectedKeywords": ["evacuation", "flood", "boat", "ndrf"],
     },
     {
-        "query": "What are the cyclone landfall storm surge evacuation directives and coastal shelter protocols?",
-        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-"],
-        "expectedKeywords": ["cyclone", "surge", "shelter", "coastal"],
+        "query": "When should floodwater depth trigger mandatory evacuation to multi-story shelters?",
+        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-1215704C830A"],
+        "expectedKeywords": ["evacuation", "shelter", "flood"],
     },
     {
-        "query": "How should DISCOM isolate 11kV electrical feeders and transformers during waterlogging?",
-        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1", "INGEST-"],
+        "query": "What safety rules apply when deploying inflatable rescue boats in fast-flowing flood currents?",
+        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "NDRF-USAR-SOP-1.1"],
+        "expectedKeywords": ["boat", "rescue", "flood"],
+    },
+    {
+        "query": "How should district control rooms coordinate SDRF and NDRF boat deployment during riverine floods?",
+        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "NDRF-USAR-SOP-1.1"],
+        "expectedKeywords": ["ndrf", "sdrf", "flood"],
+    },
+    # --- Cyclone Warning & Coastal Evacuation (IMD-CYCLONE-SOP-2.1 & Maritime SOP) ---
+    {
+        "query": "What are the IMD 4-stage color-coded cyclone warning timeline and coastal evacuation protocols?",
+        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["cyclone", "warning", "coastal", "evacuation"],
+    },
+    {
+        "query": "What maritime and port advisories apply before tropical cyclone landfall?",
+        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["cyclone", "maritime", "landfall"],
+    },
+    {
+        "query": "What is the cyclone watch vs cyclone alert vs cyclone warning protocol issued by IMD?",
+        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["cyclone", "imd", "warning"],
+    },
+    {
+        "query": "How should fishing vessels and coastal harbors respond to red cyclone warning bulletins?",
+        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["cyclone", "warning", "coastal"],
+    },
+    # --- Coastal Storm Surge & Estuarine Backwater (INCOIS-SURGE-SOP-3.3) ---
+    {
+        "query": "What is the INCOIS protocol for compound coastal storm surge and estuarine backwater flooding?",
+        "expectedDocPrefixes": ["INCOIS-SURGE-SOP-3.3", "IMD-CYCLONE-SOP-2.1"],
+        "expectedKeywords": ["surge", "coastal", "estuarine"],
+    },
+    {
+        "query": "How does onshore cyclonic wind setup combine with high tide to cause storm surge inundation?",
+        "expectedDocPrefixes": ["INCOIS-SURGE-SOP-3.3", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["surge", "tide", "coastal"],
+    },
+    {
+        "query": "Which low-lying coastal wards must be evacuated ahead of storm surge wave run-up?",
+        "expectedDocPrefixes": ["INCOIS-SURGE-SOP-3.3", "IMD-CYCLONE-SOP-2.1"],
+        "expectedKeywords": ["surge", "coastal", "evacuation"],
+    },
+    # --- Urban Search & Rescue Triage (NDRF-USAR-SOP-1.1) ---
+    {
+        "query": "What is the NDRF USAR life-safety triage matrix for prioritizing rooftop boat and helicopter extraction?",
+        "expectedDocPrefixes": ["NDRF-USAR-SOP-1.1", "NDMA-FLOOD-SOP-4.2"],
+        "expectedKeywords": ["ndrf", "rescue", "helicopter", "triage"],
+    },
+    {
+        "query": "How does NDRF prioritize trapped infants, elderly, and critically ill citizens during rooftop rescue?",
+        "expectedDocPrefixes": ["NDRF-USAR-SOP-1.1", "NDMA-MED-SOP-8.4"],
+        "expectedKeywords": ["rescue", "triage", "ndrf"],
+    },
+    {
+        "query": "What communications and marker protocols guide helicopter winching in flooded urban sectors?",
+        "expectedDocPrefixes": ["NDRF-USAR-SOP-1.1", "INGEST-9E85E1C1765C"],
+        "expectedKeywords": ["helicopter", "rescue"],
+    },
+    # --- Electrical Grid & Transformer Safety (CEA-NDMA-ELEC-SOP-6.1) ---
+    {
+        "query": "How should DISCOM isolate 11kV electrical feeders and transformers during urban waterlogging?",
+        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1", "INGEST-1215704C830A"],
         "expectedKeywords": ["feeder", "electrical", "isolation", "discom"],
     },
     {
-        "query": "What is the medical triage protocol for oxygen-dependent and dialysis patients trapped in floodwaters?",
-        "expectedDocPrefixes": ["NDMA-MEDICAL-SOP-7.4", "INGEST-"],
-        "expectedKeywords": ["medical", "oxygen", "dialysis", "ambulance"],
+        "query": "What electrical electrocution prevention rules apply to flooded substations and household MCB panels?",
+        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1", "NDMA-FLOOD-SOP-4.2"],
+        "expectedKeywords": ["electrical", "electrocution", "substation"],
+    },
+    {
+        "query": "When must power utilities de-energize submerged distribution transformers in flood zones?",
+        "expectedDocPrefixes": ["CEA-NDMA-ELEC-SOP-6.1"],
+        "expectedKeywords": ["transformer", "electrical", "de-energize"],
+    },
+    # --- Urban Drainage & Cloudburst Response (MOHUA-URBAN-SOP-5.2) ---
+    {
+        "query": "What is the MoHUA municipal command room protocol for extreme urban cloudbursts over 50 mm/hr?",
+        "expectedDocPrefixes": ["MOHUA-URBAN-SOP-5.2", "INGEST-1215704C830A"],
+        "expectedKeywords": ["urban", "cloudburst", "drainage"],
+    },
+    {
+        "query": "How should municipal teams manage submerged underpasses, stormwater pumps, and clogged culverts?",
+        "expectedDocPrefixes": ["MOHUA-URBAN-SOP-5.2", "NDMA-FLOOD-SOP-4.2"],
+        "expectedKeywords": ["underpass", "pump", "drainage"],
+    },
+    {
+        "query": "What traffic diversion and dewatering SOPs apply to urban flash flooding?",
+        "expectedDocPrefixes": ["MOHUA-URBAN-SOP-5.2", "INGEST-1215704C830A"],
+        "expectedKeywords": ["urban", "flood", "dewatering"],
+    },
+    # --- Medical Preparedness & Triage (NDMA-MED-SOP-8.4) ---
+    {
+        "query": "What is the NDMA medical triage protocol for oxygen-dependent and dialysis patients trapped in floodwaters?",
+        "expectedDocPrefixes": ["NDMA-MED-SOP-8.4", "NDRF-USAR-SOP-1.1"],
+        "expectedKeywords": ["medical", "oxygen", "dialysis", "triage"],
+    },
+    {
+        "query": "How should hospitals maintain emergency power and prevent waterborne disease outbreaks after inundation?",
+        "expectedDocPrefixes": ["NDMA-MED-SOP-8.4", "INGEST-1215704C830A"],
+        "expectedKeywords": ["medical", "waterborne", "hospital"],
+    },
+    {
+        "query": "What sanitation, safe drinking water, and chlorination steps are required in post-flood relief camps?",
+        "expectedDocPrefixes": ["NDMA-MED-SOP-8.4", "NDMA-FLOOD-SOP-4.2"],
+        "expectedKeywords": ["water", "relief", "sanitation"],
+    },
+    # --- Livestock Evacuation & Safety (NDMA-LIVESTOCK-SOP-9.1) ---
+    {
+        "query": "What are the NDMA and DAHD rules for untying and evacuating livestock during floods?",
+        "expectedDocPrefixes": ["NDMA-LIVESTOCK-SOP-9.1", "NDMA-FLOOD-SOP-4.2"],
+        "expectedKeywords": ["livestock", "evacuation", "flood"],
+    },
+    {
+        "query": "How should cattle camps, dry fodder, and veterinary relief be organized on high ground?",
+        "expectedDocPrefixes": ["NDMA-LIVESTOCK-SOP-9.1"],
+        "expectedKeywords": ["livestock", "fodder", "veterinary"],
+    },
+    # --- General Flood & Maritime Tsunami / Cyclone Corpus (INGEST PDFs) ---
+    {
+        "query": "What coastal tsunami and cyclonic storm coordination procedures apply to maritime ports and shipping?",
+        "expectedDocPrefixes": ["INGEST-9E85E1C1765C", "IMD-CYCLONE-SOP-2.1"],
+        "expectedKeywords": ["cyclone", "tsunami", "maritime"],
+    },
+    {
+        "query": "What flood preparedness and embankment breach monitoring steps are recommended before monsoon?",
+        "expectedDocPrefixes": ["INGEST-1215704C830A", "NDMA-FLOOD-SOP-4.2"],
+        "expectedKeywords": ["flood", "monsoon", "embankment"],
+    },
+    {
+        "query": "How should emergency responders handle flash flood warnings in low-lying river basins?",
+        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "INGEST-1215704C830A"],
+        "expectedKeywords": ["flood", "warning", "river"],
+    },
+    {
+        "query": "What shelter management, food supply, and registration standards apply at flood relief camps?",
+        "expectedDocPrefixes": ["NDMA-FLOOD-SOP-4.2", "NDMA-MED-SOP-8.4"],
+        "expectedKeywords": ["shelter", "relief", "flood"],
+    },
+    {
+        "query": "How do IMD cyclone wind speed categories guide pre-landfall district evacuation orders?",
+        "expectedDocPrefixes": ["IMD-CYCLONE-SOP-2.1", "INCOIS-SURGE-SOP-3.3"],
+        "expectedKeywords": ["cyclone", "wind", "evacuation"],
     },
 ]
 
 
 def evaluate_rag_pipeline(
     dataset: Optional[List[Dict[str, Any]]] = None,
-    top_k: int = 3,
+    top_k: int = 4,
 ) -> Dict[str, Any]:
     """
     Executes automated RAG evaluation across a golden dataset and computes:
-    - Recall@K, Precision@K, Mean Reciprocal Rank (MRR), NDCG@K
+    - Hit@K, Recall@K, Precision@K, Mean Reciprocal Rank (MRR), NDCG@K
     - Citation Accuracy, Faithfulness (context grounding overlap), and Answer Relevancy
     """
     cases = dataset or GOLDEN_RAG_EVAL_DATASET
@@ -634,7 +832,11 @@ def evaluate_rag_pipeline(
             1 if any(rid.startswith(pref) for pref in expected_prefixes) else 0
             for rid in retrieved_ids
         ]
-        recall_k = 1.0 if any(hits) else 0.0
+        hit_k = 1.0 if any(hits) else 0.0
+        matched_prefixes = sum(
+            1 for pref in expected_prefixes if any(rid.startswith(pref) for rid in retrieved_ids)
+        )
+        recall_k = min(1.0, matched_prefixes / max(1, len(expected_prefixes)))
         precision_k = (sum(hits) / max(1, len(retrieved_ids))) if retrieved_ids else 0.0
 
         rr = 0.0
@@ -661,6 +863,7 @@ def evaluate_rag_pipeline(
             "query": q,
             "retrievedIds": retrieved_ids,
             "verifiedCitations": citations,
+            "hitAtK": round(hit_k, 3),
             "recallAtK": round(recall_k, 3),
             "precisionAtK": round(precision_k, 3),
             "reciprocalRank": round(rr, 3),
@@ -675,6 +878,7 @@ def evaluate_rag_pipeline(
         "topK": top_k,
         "totalCases": len(per_case),
         "metrics": {
+            "hitAtK": round(sum(c["hitAtK"] for c in per_case) / n, 3),
             "recallAtK": round(sum(c["recallAtK"] for c in per_case) / n, 3),
             "precisionAtK": round(sum(c["precisionAtK"] for c in per_case) / n, 3),
             "mrr": round(sum(c["reciprocalRank"] for c in per_case) / n, 3),

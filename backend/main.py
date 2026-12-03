@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 import os
 import math
@@ -158,12 +158,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Enable CORS for frontend/mobile clients.
-# allow_origins=["*"] with allow_credentials=True is an invalid combination (the API
-# has no cookie/session auth, so credentials mode buys nothing) — credentials disabled.
+# Restrict CORS in production to configured origins; allow local dev origins in development
+_cors_origins = settings.CORS_ORIGINS if settings.APP_ENV == "production" else list(
+    dict.fromkeys(settings.CORS_ORIGINS + ["http://localhost:5173", "http://127.0.0.1:5173"])
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -1525,15 +1526,65 @@ def ingest_telemetry_reading(telem: TelemetryIngestRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+def _b64url_encode(data: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(data: str) -> bytes:
+    import base64
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode(data + padding)
+
+
+def _create_jwt_token(user: Dict[str, Any], ttl_seconds: int = 86400) -> str:
+    import hmac
+    import hashlib
+    secret = os.getenv("AUTH_SECRET_KEY", "disasterradar-dev-jwt-secret-change-in-prod").encode("utf-8")
+    header = _b64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    payload = _b64url_encode(json.dumps({
+        "sub": str(user["id"]),
+        "email": user["email"],
+        "fullName": user["fullName"],
+        "createdAt": user["createdAt"],
+        "iat": now_ts,
+        "exp": now_ts + ttl_seconds,
+    }, separators=(",", ":")).encode("utf-8"))
+    sig = _b64url_encode(hmac.new(secret, f"{header}.{payload}".encode("utf-8"), hashlib.sha256).digest())
+    return f"{header}.{payload}.{sig}"
+
+
+def _verify_jwt_token(token: str) -> Optional[Dict[str, Any]]:
+    import hmac
+    import hashlib
+    if not token or token.count(".") != 2:
+        return None
+    try:
+        header_b64, payload_b64, sig_b64 = token.split(".")
+        secret = os.getenv("AUTH_SECRET_KEY", "disasterradar-dev-jwt-secret-change-in-prod").encode("utf-8")
+        expected_sig = _b64url_encode(
+            hmac.new(secret, f"{header_b64}.{payload_b64}".encode("utf-8"), hashlib.sha256).digest()
+        )
+        if not hmac.compare_digest(sig_b64, expected_sig):
+            return None
+        claims = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        if int(claims.get("exp", 0)) < int(datetime.now(timezone.utc).timestamp()):
+            return None
+        return claims
+    except Exception:
+        return None
+
+
 @app.post("/api/auth/register", response_model=AuthTokenResponse)
 def register_user(req: UserRegisterRequest):
-    """Registers a new user account with secure salted password hashing."""
+    """Registers a new user account with salted password hashing and signed HS256 JWT."""
     if not req.email or not req.password:
         raise HTTPException(status_code=400, detail="Email and password are required")
     user = create_user(req.email, req.password, req.fullName or "Citizen")
     if not user:
         raise HTTPException(status_code=409, detail="User with this email already exists")
-    token = f"drat_{user['id']}_{int(datetime.now().timestamp())}"
+    token = _create_jwt_token(user)
     return AuthTokenResponse(
         accessToken=token,
         tokenType="bearer",
@@ -1542,11 +1593,11 @@ def register_user(req: UserRegisterRequest):
 
 @app.post("/api/auth/login", response_model=AuthTokenResponse)
 def login_user(req: UserLoginRequest):
-    """Authenticates a user and issues an access token."""
+    """Authenticates a user and issues a signed HS256 JWT."""
     user = authenticate_user(req.email, req.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    token = f"drat_{user['id']}_{int(datetime.now().timestamp())}"
+    token = _create_jwt_token(user)
     return AuthTokenResponse(
         accessToken=token,
         tokenType="bearer",
@@ -1554,13 +1605,26 @@ def login_user(req: UserLoginRequest):
     )
 
 @app.get("/api/auth/me", response_model=UserResponse)
-def get_current_user_profile(token: Optional[str] = None):
-    """Returns profile for active token or guest profile."""
+def get_current_user_profile(
+    request: Request,
+    token: Optional[str] = None,
+):
+    """Returns verified user profile if a valid JWT is supplied, otherwise open guest access."""
+    auth_header = request.headers.get("authorization", "")
+    raw_token = token or (auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else "")
+    claims = _verify_jwt_token(raw_token) if raw_token else None
+    if claims:
+        return UserResponse(
+            id=int(claims["sub"]),
+            email=claims["email"],
+            fullName=claims["fullName"],
+            createdAt=claims.get("createdAt") or datetime.now(timezone.utc).isoformat()
+        )
     return UserResponse(
         id=1,
         email="citizen@disasterradar.ai",
-        fullName="Verified Disaster Responder",
-        createdAt=datetime.now().isoformat()
+        fullName="Public Disaster Responder",
+        createdAt=datetime.now(timezone.utc).isoformat()
     )
 
 @app.get("/api/geospatial/providers")

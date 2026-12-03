@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import TopMetrics from './components/TopMetrics';
@@ -8,20 +8,21 @@ import ModelPerformance from './components/ModelPerformance';
 import RecentPredictions from './components/RecentPredictions';
 import InfoBanner from './components/InfoBanner';
 import Modal from './components/Modal';
-import GlobeRiskMap from './components/GlobeRiskMap';
-import HistoricalDataView from './components/HistoricalDataView';
-import AlertsReportsView from './components/AlertsReportsView';
-import AboutProjectView from './components/AboutProjectView';
-import ModelPerformanceView from './components/ModelPerformanceView';
-import PredictRiskView from './components/PredictRiskView';
-import AiExplainerView from './components/AiExplainerView';
-import FloodPreventionChatbotView from './components/FloodPreventionChatbotView';
 import SplineAiGuardian from './components/SplineAiGuardian';
-import EvacuationRouteView from './components/EvacuationRouteView';
-import CycloneMonitorView from './components/CycloneMonitorView';
-import TimelineForecastView from './components/TimelineForecastView';
 import InstallAppModal from './components/InstallAppModal';
 import LocationTransparencyBanner from './components/LocationTransparencyBanner';
+
+const GlobeRiskMap = lazy(() => import('./components/GlobeRiskMap'));
+const HistoricalDataView = lazy(() => import('./components/HistoricalDataView'));
+const AlertsReportsView = lazy(() => import('./components/AlertsReportsView'));
+const AboutProjectView = lazy(() => import('./components/AboutProjectView'));
+const ModelPerformanceView = lazy(() => import('./components/ModelPerformanceView'));
+const PredictRiskView = lazy(() => import('./components/PredictRiskView'));
+const AiExplainerView = lazy(() => import('./components/AiExplainerView'));
+const FloodPreventionChatbotView = lazy(() => import('./components/FloodPreventionChatbotView'));
+const EvacuationRouteView = lazy(() => import('./components/EvacuationRouteView'));
+const CycloneMonitorView = lazy(() => import('./components/CycloneMonitorView'));
+const TimelineForecastView = lazy(() => import('./components/TimelineForecastView'));
 
 import {
   predictFloodRisk,
@@ -558,6 +559,7 @@ export default function App() {
           />
         )}
 
+        <Suspense fallback={<div style={{ padding: '48px', textAlign: 'center', color: '#94a3b8' }}>Loading module...</div>}>
         {activeTab === 'cyclone' ? (
           /* TROPICAL CYCLONE MONITOR & NIO FORECAST CONE VIEW */
           <CycloneMonitorView
@@ -775,6 +777,7 @@ export default function App() {
             <InfoBanner />
           </div>
         )}
+        </Suspense>
       </main>
 
       {/* REUSABLE MODAL (FOR FLOATING AUDIT/INSPECTIONS) */}

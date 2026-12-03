@@ -248,8 +248,16 @@ def query_gemini_assistant(
     t = dict(telemetry) if telemetry else {}
     
     # Check strict domain guardrail & #10 Prompt-Injection Gate
-    from services.rag_guard import detect_prompt_injection, redact_pii, sanitize_retrieved_context
-    from services.rag_pipeline import multi_query_retrieve
+    from services.rag_guard import (
+        RAG_METRICS,
+        detect_prompt_injection,
+        estimate_cost_usd,
+        estimate_tokens,
+        is_daily_budget_exceeded,
+        redact_pii,
+        sanitize_retrieved_context,
+    )
+    from services.rag_pipeline import _generate_with_fallback, multi_query_retrieve
 
     if detect_prompt_injection(prompt)["detected"]:
         return {
@@ -387,7 +395,8 @@ Instructions: Answer the user's question directly, naturally, and clearly using 
 
 User Prompt: {prompt}"""
 
-    if not key:
+    has_any_llm_key = bool(key or os.getenv("XAI_API_KEY", "").strip() or os.getenv("GROQ_API_KEY", "").strip())
+    if not has_any_llm_key or is_daily_budget_exceeded():
         return {
             "source": "hydro_engine_local_rag",
             "model": "FloodRisk HydroNet 2.0 + Multi-Source RAG (NDMA SOPs + OSM Shelters)",
@@ -398,82 +407,59 @@ User Prompt: {prompt}"""
             "note": "Running via embedded hydrodynamic reasoning + Multi-Source RAG engine."
         }
 
-    # Model priority sequence
-    candidate_models = [
-        settings.GEMINI_MODEL or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-2.5-flash",
-    ]
-    seen = set()
-    candidate_models = [m for m in candidate_models if not (m in seen or seen.add(m))]
-
-    contents = []
+    # Include recent conversation turns in prompt context for multi-turn continuity
+    hist_lines = []
     if history:
-        for msg in history[-6:]:
-            role = "user" if msg.get("sender") == "user" else "model"
-            msg_text = msg.get("text", "").strip()
+        for msg in history[-4:]:
+            role_lbl = "User" if msg.get("sender") == "user" else "Assistant"
+            msg_text = (msg.get("text") or "").strip()
             if msg_text:
-                contents.append({
-                    "role": role,
-                    "parts": [{"text": msg_text}]
-                })
+                hist_lines.append(f"{role_lbl}: {msg_text[:300]}")
+    full_user_prompt = (
+        ("Recent Conversation:\n" + "\n".join(hist_lines) + "\n\n") if hist_lines else ""
+    ) + context_str
 
-    contents.append({
-        "role": "user",
-        "parts": [{"text": context_str}]
-    })
+    primary_model = (settings.GEMINI_MODEL or os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").replace("models/", "")
+    import time as _time
+    _t0 = _time.perf_counter()
+    llm_text, used_model, usage, attempts = _generate_with_fallback(
+        FLOOD_SYSTEM_PROMPT,
+        full_user_prompt,
+        primary_model=primary_model,
+    )
+    _llm_ms = (_time.perf_counter() - _t0) * 1000.0
 
-    payload = {
-        "system_instruction": {
-            "parts": [{"text": FLOOD_SYSTEM_PROMPT}]
-        },
-        "contents": contents,
-        "generationConfig": {
-            "temperature": 0.4,
-            "maxOutputTokens": 2048,
-            "topP": 0.95
+    if llm_text and used_model:
+        safe_resp, _ = redact_pii(llm_text)
+        in_tok = int(usage.get("promptTokenCount") or estimate_tokens(FLOOD_SYSTEM_PROMPT + full_user_prompt))
+        out_tok = int(usage.get("candidatesTokenCount") or estimate_tokens(safe_resp))
+        cost_usd = estimate_cost_usd(in_tok, out_tok)
+        RAG_METRICS.record_request(
+            latency_ms=_llm_ms,
+            retrieval_ms=0.0,
+            llm_ms=_llm_ms,
+            cache_hit=False,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost_usd,
+        )
+        return {
+            "source": "production_rag_llm",
+            "model": f"{used_model} + Multi-Source RAG",
+            "modelAttempts": attempts,
+            "response": safe_resp,
+            "retrievedSops": retrieved_sops,
+            "status": "success",
+            "telemetry": t,
         }
-    }
 
-    last_error = ""
-    for model_name in candidate_models:
-        clean_model = model_name.replace("models/", "")
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={key}"
-        try:
-            res = requests.post(
-                endpoint,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                timeout=18
-            )
-            if res.status_code == 200:
-                data = res.json()
-                candidates = data.get("candidates", [])
-                if candidates and "content" in candidates[0]:
-                    parts = candidates[0]["content"].get("parts", [])
-                    if parts and "text" in parts[0]:
-                        resp_text = "".join(p.get("text", "") for p in parts)
-                        return {
-                            "source": "gemini_rag_api",
-                            "model": f"Google Gemini {clean_model} + Multi-Source RAG",
-                            "response": resp_text,
-                            "retrievedSops": retrieved_sops,
-                            "status": "success",
-                            "telemetry": t
-                        }
-            last_error = f"{clean_model} HTTP {res.status_code}: {res.text[:120]}"
-        except Exception as e:
-            last_error = f"{clean_model} exception: {str(e)}"
-            continue
-
-    # Fallback to local hydro reasoning + RAG if all models fail
+    # Fallback to local hydro reasoning + RAG if all LLM providers fail
     return {
         "source": "hydro_engine_fallback_rag",
         "model": "FloodRisk HydroNet 2.0 + Multi-Source RAG (Fallback)",
+        "modelAttempts": attempts,
         "response": generate_local_hydro_response(prompt, t) + shelter_footer,
         "retrievedSops": retrieved_sops,
         "status": "fallback",
         "telemetry": t,
-        "error_detail": last_error
     }

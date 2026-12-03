@@ -1361,7 +1361,8 @@ export async function submitGroundTruthReport(reportData) {
 }
 
 export async function queryFloodAssistant({ prompt, telemetry, history, apiKey }) {
-  const geminiKey = apiKey || import.meta.env.VITE_GEMINI_API_KEY || '';
+  // Never read secret API keys from VITE_* env vars; optional user-supplied BYOK key only
+  const userByokKey = apiKey || '';
 
   // Strict domain guardrail: refuse code generation or non-disaster tasks
   const isOffTopic = (str) => {
@@ -1387,14 +1388,19 @@ export async function queryFloodAssistant({ prompt, telemetry, history, apiKey }
     };
   }
 
-  // 1. First try Backend Assistant Chat endpoint
+  // 1. Route all AI requests through Backend FastAPI Assistant (/api/assistant/chat)
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
     const res = await fetch(`${API_BASE}/assistant/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, telemetry, history, apiKey: geminiKey }),
+      body: JSON.stringify({
+        prompt,
+        telemetry,
+        history,
+        ...(userByokKey ? { apiKey: userByokKey } : {})
+      }),
       signal: controller.signal
     });
     clearTimeout(timeoutId);
@@ -1405,87 +1411,10 @@ export async function queryFloodAssistant({ prompt, telemetry, history, apiKey }
       }
     }
   } catch (err) {
-    // Proceed to direct Gemini client-side call
+    // Backend unreachable; fall back to offline hydro-reasoning engine below
   }
 
-  // 2. Direct client-side call to Google Gemini with the provided API key
-  if (geminiKey) {
-    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash'];
-    const loc = telemetry?.location || 'Monitored Flood Basin';
-    const r24 = telemetry?.rainfall24h ?? 0;
-    const risk = telemetry?.riskLevel || 'LOW';
-    const prob = telemetry?.probability ?? 0.0;
-    const elev = telemetry?.elevation ?? 50;
-
-    const systemPrompt = `You are "FloodGuard Copilot", the expert AI Flood Prevention, Early Warning & Disaster Intelligence Assistant for the DisasterRadar.ai platform.
-STRICT DOMAIN BOUNDARY & OPERATIONAL RULES:
-1. EXCLUSIVE DISASTER & EVACUATION FOCUS: You are dedicated EXCLUSIVELY to flood prevention, severe meteorological hazards, inundation modeling, disaster resilience, life-safety evacuation protocols, and emergency relief operations.
-2. ABSOLUTE PROHIBITION ON CODE GENERATION: NEVER generate computer programming code (Python, JavaScript, C++, HTML, SQL, etc.), software scripts, or technical coding solutions. NEVER solve software engineering or coding interview problems.
-3. HANDLING OFF-TOPIC OR CODING REQUESTS:
-   If a user asks you to write code, solve a programming problem, or asks about non-disaster topics:
-   Politely decline with professional composure, explaining:
-   "I am FloodGuard AI, an assistant dedicated exclusively to disaster intelligence, flood prevention, and evacuation safety on DisasterRadar.ai. I cannot generate programming code or answer queries outside of disaster management. Please feel free to ask about live flood risks, home defenses, evacuation routes, or storm safety."
-4. DIRECT CONVERSATIONAL STYLE:
-   - For disaster-related queries, answer directly, smartly, and conversationally.
-   - Ground location queries in the provided live telemetry (24h rain, elevation, flood probability %, risk tier).
-   - Do NOT repeat rigid canned boilerplate or unsolicited emergency number lists on every turn.`;
-
-    const contents = [];
-    if (history && Array.isArray(history)) {
-      for (const msg of history.slice(-4)) {
-        contents.append ? null : contents.push({
-          role: msg.sender === 'user' ? 'user' : 'model',
-          parts: [{ text: msg.text || '' }]
-        });
-      }
-    }
-    contents.push({
-      role: 'user',
-      parts: [{
-        text: `Active Telemetry: Location=${loc}, 24h Rain=${r24}mm, Risk Level=${risk} (${prob}%), Elevation=${elev}m.\n\nUser Question: ${prompt}`
-      }]
-    });
-
-    for (const model of candidateModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            system_instruction: { parts: [{ text: systemPrompt }] },
-            contents,
-            generationConfig: {
-              temperature: 0.35,
-              maxOutputTokens: 2048,
-              topP: 0.9
-            }
-          }),
-          signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-
-        if (res.ok) {
-          const data = await res.json();
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text) {
-            return {
-              source: 'gemini_direct',
-              model: `Google Gemini ${model} (Live)`,
-              response: text,
-              status: 'success'
-            };
-          }
-        }
-      } catch (e) {
-        // Try next candidate model
-      }
-    }
-  }
-
-  // 3. Dynamic client hydro-reasoning engine fallback (specific to the question asked)
+  // 2. Dynamic client hydro-reasoning engine fallback (specific to the question asked)
   const p = prompt.toLowerCase();
   const loc = telemetry?.location || 'Monitored Flood Basin';
   const r24 = telemetry?.rainfall24h ?? 0;
